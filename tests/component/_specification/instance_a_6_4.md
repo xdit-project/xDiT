@@ -14,14 +14,14 @@ it shares, and one place after it, for the lists that it computes from the gathe
 for these places, so its methods return `(None, None)` and an empty `ListsOfA`.
 
 1. **`after_run_shared(rank) -> tuple[object, object]`.** B reads the rank log of rank `rank` of A with `read_records()`
-   ([files_new.md](files_new.md): 4.1). The path of the file is `config_dir` joined with `rank_log_name("A", rank)`
+   ([files_new_4.md](files_new_4.md): 4.1). The path of the file is `config_dir` joined with `rank_log_name("A", rank)`
    of [Appendix A](requirements_appendix_a.md#appendix-a-names-of-files-directories-and-test-cases).
    1. B takes the records whose `record.get("status")` is `"DUMPED"` or `"CASE_CALLS_MISMATCH"`. It raises `ValueError` if `"call"` or `"case"` of such a record is absent or not a `str`,
       or if two DUMPED records have the same call identifier. It collects the `(record["call"], record["case"])` pairs of the DUMPED records in file order as `local_state`
       (so rank `rank`'s log of A is read once and `case_id` stays local instead of going into the gather). It also
       collects the call identifiers of the CASE_CALLS_MISMATCH records. The method
       returns `((dumped_call_ids, mismatched_call_ids), dumped_pairs)` as `(shared_value, local_state)`.
-   2. If A was killed while it wrote a record, after it dumped one or more calls ([requirements_TD.md](requirements_TD.md): TD115), its rank log can have a truncated line. `read_records()` skips this line (files_new.md: 4.2). It raises for a missing file, an I/O error and each other line that is not a record. If the read fails, the method
+   2. If A was killed while it wrote a record, after it dumped one or more calls ([requirements_TD.md](requirements_TD.md): TD115), its rank log can have a truncated line. `read_records()` skips this line (files_new_4.md: 4.2). It raises for a missing file, an I/O error and each other line that is not a record. If the read fails, the method
       raises, and the rank ends as a crash (instance_a_2_4.md: 2.4.2). A and B have the same N ([requirements_IB.md](requirements_IB.md): IB10, [requirements_HL.md](requirements_HL.md): HL120; [instance_b_new.md](instance_b_new.md): 6.1 gives an exception), and the launcher of
       A creates each rank log of A that a rank of A did not create (RL10). Thus the file of rank `rank` of A exists if the launcher of A finished this work, or if each rank of A completed in a run without the launcher.
 2. **`lists_of_a(final_replay_list, gathered_shared, local_state, recorded_calls, case_level_cases)`.** B calls two

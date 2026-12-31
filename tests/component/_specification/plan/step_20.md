@@ -13,7 +13,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 4. **Authoritative references.**
    1. Requirements: FD30.1-FD30.2, FD30.4, [requirements_RL.md](../requirements_RL.md): RL100.6, [requirements_HL.md](../requirements_HL.md): HL100.
    2. Up-to-date specification: [instance_a_7_3.md](../instance_a_7_3.md): 7.3.1, [instance_a_7_4.md](../instance_a_7_4.md): 7.4, [instance_a_7_5.md](../instance_a_7_5.md): 7.5, [instance_a_7_7.md](../instance_a_7_7.md): 7.7;
-      [test_definition_5_2.md](../test_definition_5_2.md): 5.2; [files_new.md](../files_new.md): 3.2.
+      [test_definition_5_2.md](../test_definition_5_2.md): 5.2; [files_new_3.md](../files_new_3.md): 3.2.
    3. [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.1, 24.5, 24.7.
    4. Facts: [torch-bitwise-equality.md](../_facts/torch-bitwise-equality.md),
       [torch-byte-view-edge-cases.md](../_facts/torch-byte-view-edge-cases.md),
@@ -40,9 +40,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       `data_ptrs: dict[str, int]` (instance_a_7_4.md: 7.4.1).
    3. `read_inputs(path) -> ReadInputs` (instance_a_7_4.md: 7.4.1):
       1. It gives no `map_location` to `torch.load()`, so each tensor gets the device of the run (FD30.1).
-      2. It makes `ReadInputs` from the values of the four keys of the inputs file (files_new.md: 3.2.1).
+      2. It makes `ReadInputs` from the values of the four keys of the inputs file (files_new_3.md: 3.2.1).
    4. `read_outputs(path) -> dict[str, object]` (instance_a_7_4.md: 7.4.2): it gives `map_location="cpu"` to `torch.load()`
-      and returns the root `dict` of the file: the mapping from the output names of [requirements_TM.md](../requirements_TM.md): TM40 to the leaves (files_new.md: 3.2.2).
+      and returns the root `dict` of the file: the mapping from the output names of [requirements_TM.md](../requirements_TM.md): TM40 to the leaves (files_new_3.md: 3.2.2).
       The two reads do not check the content of the file, and an exception leaves them as it is, except in the case of `TORCH_FORCE_WEIGHTS_ONLY_LOAD` (item: 6.1; instance_a_7_4.md: 7.4.3.1).
    5. `compare_outputs(expected, result) -> list[str]` (instance_a_7_7.md: 7.7):
       1. It does not check the entries of `expected` (instance_a_7_7.md: 7.7.1).
@@ -104,7 +104,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest cpu/test_data_files_read_compare.py`, started in `xDiT/tests/component/harness/harness_tests/` (harness_tests.md: 3.3.1).
    2. Checklist:
-      1. the reads follow instance_a_7_4.md: 7.4 and files_new.md: 3.2, without checks of the content;
+      1. the reads follow instance_a_7_4.md: 7.4 and files_new_3.md: 3.2, without checks of the content;
       2. `compare_outputs()` follows instance_a_7_7.md: 7.7, with the per-name check of item: 6.5.5;
       3. one device tensor at a time is copied to the CPU;
       4. the step has no check of FD30.4;

@@ -19,7 +19,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. Requirements: [requirements_CP.md](../requirements_CP.md): CP85.6, CP140, [requirements_IA.md](../requirements_IA.md): IA20, IA30, IA80, RL60, RL65, RL70,
       [requirements_FD.md](../requirements_FD.md): FD30.6, FD40, [requirements_HL.md](../requirements_HL.md): HL80, HL140, [requirements_HLS.md](../requirements_HLS.md): HLS17.1-HLS17.4, HLS17.18, [requirements_IB.md](../requirements_IB.md): IB35.
    2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.4, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.2, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3, instance_a_5.md: 5, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.3.1;
-      [component_paths_4.md](../component_paths_4.md): 4.1 and [component_paths_5.md](../component_paths_5.md): 5.1, 5.5-5.6; [files_new.md](../files_new.md): 2; the locations of E23.4 and E23.5 in
+      [component_paths_4.md](../component_paths_4.md): 4.1 and [component_paths_5.md](../component_paths_5.md): 5.1, 5.5-5.6; [files_new_2.md](../files_new_2.md): 2; the locations of E23.4 and E23.5 in
       the table of Step 23; the locations of E13.4 (`warnings=`) and E17.1 (content identifiers).
    3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.6, 22.1-22.4, 22.6-22.10.
    4. Facts: [stored-exception-keeps-locals.md](../_facts/stored-exception-keeps-locals.md).

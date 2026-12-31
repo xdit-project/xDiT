@@ -2,8 +2,8 @@
 of the tensors and the walks over the data.
 
 `save_inputs()` and `save_outputs()` write the files, and `read_inputs()` and `read_outputs()` read them.
-files_new.md: 3 gives the names and the content of the files. `compare_outputs()` compares the outputs of a file with a
-new result.
+files_new_3.md: 3 gives the names and the content of the files. `compare_outputs()` compares the outputs of a file with
+a new result.
 
 `flatten_outputs()` is the walk over the outputs. `input_tensors()` is the walk over the inputs, and `rebuild_inputs()`
 copies the inputs with other tensors. The rules of the containers are only in this module: other code that walks or
@@ -179,7 +179,7 @@ def _write_new_file(path: str | os.PathLike[str], payload: dict[str, Any]) -> No
 
 @dataclasses.dataclass
 class ReadInputs:
-    """The content of an inputs file. The fields have the names of the keys of the file (files_new.md: 3.2.1)."""
+    """The content of an inputs file. The fields have the names of the keys of the file (files_new_3.md: 3.2.1)."""
 
     args: tuple
     kwargs: dict[str, Any]
@@ -321,7 +321,7 @@ def input_tensors(args: tuple, kwargs: dict[str, Any]) -> dict[str, torch.Tensor
     """Return each distinct tensor object of the inputs under the name of its first place, in the order of the walk.
 
     A name is relative to the arguments, for example `args[0]` or `kwargs["x"][1].hidden`. Raises `UnsupportedData`
-    for the first value that the inputs must not contain (files_new.md: 3.3-3.4; instance_a_5_3.md: 5.3.3, 5.3.7), and
+    for the first value that the inputs must not contain (files_new_3.md: 3.3-3.4; instance_a_5_3.md: 5.3.3, 5.3.7), and
     for a tensor that `is_supported_tensor()` rejects. It checks neither the neg bit nor the size of the storage.
     """
     tensors = {}
@@ -469,7 +469,7 @@ def _input_children(value: object, place: _Place) -> _Children:
 def _input_container(value: Any, place: _Place) -> _InputContainer:
     """Return the children and the copy rule of a container of the inputs.
 
-    files_new.md: 3.4 gives the permitted containers, and instance_a_5_3.md: 5.3.5.3 gives the copy rules. The
+    files_new_3.md: 3.4 gives the permitted containers, and instance_a_5_3.md: 5.3.5.3 gives the copy rules. The
     built-in types must match exactly, because a copy of a subclass could lose its additional state.
     """
     kind = type(value)

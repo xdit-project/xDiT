@@ -59,7 +59,7 @@ See [instance_a_5.md](instance_a_5.md)
    storage has the same `data_ptr()` as the storage of another output tensor of a different dtype. The check compares the pointers of the storages and not of the tensors, because `torch.save()` does so, and two tensors on one storage can have different pointers (FD30.2 needs only dtype, sizes, and values, not output
    storage sharing). One `torch.save()` call then writes one file opened with `"xb"` (instance_a_5_3.md: 5.3.8.1). If the write
    raises after `open(path, "xb")` succeeded (never on `FileExistsError`), `save_outputs()` unlinks `path` (ignoring
-   `OSError`) so failed writes do not leave truncated files or cascade `ENOSPC` on later calls. [files_new.md](files_new.md): 3.1-3.2
+   `OSError`) so failed writes do not leave truncated files or cascade `ENOSPC` on later calls. [files_new_3.md](files_new_3.md): 3.1-3.2
    gives the content identifiers and the form of the file.
 3. An exception of the save makes the call UNSUPPORTED with the reason ([instance_a_5_5.md](instance_a_5_5.md): 5.5.2).
 4. The replay of the inputs of A in B saves its outputs with the same function (RL100.4, [instance_a_7_2.md](instance_a_7_2.md): 7.2.4). There,

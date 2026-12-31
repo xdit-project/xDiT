@@ -1,4 +1,4 @@
-"""Strict JSON of the harness: the encoder, the decoder and the float strings (files_new.md: 1; HL160).
+"""Strict JSON of the harness: the encoder, the decoder and the float strings (files_new_1.md: 1; HL160).
 
 The rank program imports this module before `process_setup()`, and the pytest part and the launcher can use it too, so
 it imports no torch, no xfuser and no pytest and does not depend on the rank log (instance_a_2_3.md: 2.3).
@@ -10,7 +10,7 @@ from typing import Any
 
 
 def encode_json(value: object) -> str:
-    """Return the strict JSON text of `value`, which has only ASCII characters (files_new.md: 1.3-1.4).
+    """Return the strict JSON text of `value`, which has only ASCII characters (files_new_1.md: 1.3-1.4).
 
     Permitted, at each level: `None` and the exact types `str`, `int`, `bool`, finite `float`, `list`, `tuple`, and
     `dict` with exact `str` keys. A `tuple` becomes a JSON array, so `decode_json()` gives a `list` for it. A value or
@@ -24,7 +24,7 @@ def encode_json(value: object) -> str:
 
 
 def decode_json(text: str) -> object:
-    """Return the value of the strict JSON `text` (files_new.md: 1.5).
+    """Return the value of the strict JSON `text` (files_new_1.md: 1.5).
 
     Raises `ValueError` for a text that is not valid JSON, the literals `NaN`, `Infinity` and `-Infinity`, a number
     with a fraction or an exponent that is too large for a `float`, an object with a duplicate key, and a nesting that
@@ -43,7 +43,7 @@ def decode_json(text: str) -> object:
 def encode_float(x: float) -> float | str:
     """Return `x`, or its string if it is not finite (HL160).
 
-    Only for the float-typed metric value fields of the metrics file (files_new.md: 1.6).
+    Only for the float-typed metric value fields of the metrics file (files_new_1.md: 1.6).
     """
     if not math.isfinite(x):
         return "NaN" if math.isnan(x) else ("Infinity" if x > 0 else "-Infinity")

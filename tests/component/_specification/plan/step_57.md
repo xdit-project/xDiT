@@ -14,7 +14,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 4. **Authoritative references.**
    1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), RL10 ([requirements_RL.md](../requirements_RL.md)), RL30, RL40, RL120, RL125, RL130, TD120,
       TD125, TD140, TD150, HLS15 ([requirements_HLS.md](../requirements_HLS.md)), HLS16, HLS17 rows 16, 17, 21, 22, 24 and 25, HLS30.
-   2. Up-to-date specification: [index.md](../index.md): 4.4.3; [instance_a_2_7.md](../instance_a_2_7.md): 2.7.4, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.4, [instance_a_5_8.md](../instance_a_5_8.md): 5.8.3, [instance_a_8.md](../instance_a_8.md): 8.4-8.5, [instance_a_9.md](../instance_a_9.md): 9.3, [instance_a_10.md](../instance_a_10.md): 10.2, [files_new.md](../files_new.md): 2, 4-5.
+   2. Up-to-date specification: [index.md](../index.md): 4.4.3; [instance_a_2_7.md](../instance_a_2_7.md): 2.7.4, [instance_a_3_4.md](../instance_a_3_4.md): 3.4.4, [instance_a_5_8.md](../instance_a_5_8.md): 5.8.3, [instance_a_8.md](../instance_a_8.md): 8.4-8.5, [instance_a_9.md](../instance_a_9.md): 9.3, [instance_a_10.md](../instance_a_10.md): 10.2, [files_new_2.md](../files_new_2.md): 2, [files_new_4.md](../files_new_4.md): 4, [files_new_5.md](../files_new_5.md): 5.
    3. Handover notes: [su_processes.md](../../su_processes.md): 6, 10, 13, 14.1; [su_statuses.md](../../su_statuses.md): 9, 12; [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 14-15.
    4. The locations of E52.3, E52.5 and E52.9 in the table of Step 52, of E36.1-E36.5 in the table of Step 36, and
       of E13.1, E13.2 and E13.4 in the table of Step 13.
@@ -30,12 +30,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       torchrun, or the missed deadline for which the launcher stopped the instance).
    3. **Ranks.** The step works on the rank logs of the ranks 0 to N-1 and does not infer the ranks from the files
       that exist (HL120, RL10).
-   4. **World sizes (RL10).** The `world_size` value of each `started=true` record is an `int` that is equal to N, also of such a record in `invalid_records` (files_new.md: 5.3.1.3, 5.3.1.5). The step also compares the type, because `True == 1` and `1.0 == 1` in Python. A different value
+   4. **World sizes (RL10).** The `world_size` value of each `started=true` record is an `int` that is equal to N, also of such a record in `invalid_records` (files_new_5.md: 5.3.1.3, 5.3.1.5). The step also compares the type, because `True == 1` and `1.0 == 1` in Python. A different value
       is a harness defect, and the launcher exits with a nonzero code (TD140). The location of E52.5 says which of
       the next items still run after this defect.
    5. **Missing rank logs and `started=false` (RL10).** The step creates the rank log of each rank 0 to N-1 that
       does not exist. Then it appends `started=false world_size=<N>` to each rank log without a `started=true`
-      record (such a record in `invalid_records` also counts). If the last line of a rank log has no `\n`, the append helper of Step 37 ends it first (files_new.md: 4.2.2).
+      record (such a record in `invalid_records` also counts). If the last line of a rank log has no `\n`, the append helper of Step 37 ends it first (files_new_4.md: 4.2.2).
       TD120 applies to a created log as to a log without case records.
    6. **TD120.** The step never appends a status to a call that is not open. It applies one of these rules:
       1. **Unsupported instance (TD120.1).** At least one rank log has the instance-level `status=UNSUPPORTED`. The

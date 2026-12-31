@@ -29,7 +29,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       1. `compare_outputs()` copies a device tensor of `expected` to the CPU for the byte view
          (instance_a_7_7.md: 7.7.2.3);
       2. `read_inputs()` gives no `map_location` to `torch.load()`, so each tensor gets the device that it had in
-         the run (FD30.1; instance_a_7_4.md: 7.4.1). A CUDA generator is restored on its saved device index. Its next draws must be checked on that device ([files_new.md](../files_new.md): 3.3.2);
+         the run (FD30.1; instance_a_7_4.md: 7.4.1). A CUDA generator is restored on its saved device index. Its next draws must be checked on that device ([files_new_3.md](../files_new_3.md): 3.3.2);
       3. `save_outputs()` detaches each output tensor and copies it to a plain CPU `torch.Tensor`
          (instance_a_5_4.md: 5.4.2).
    3. The tests run on 1 GPU through the scheduler: `/opt/brr/brr run --gpus 1 -- <command>`. They write only into

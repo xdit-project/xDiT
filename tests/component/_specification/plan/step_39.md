@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    2. `<harness tests>/test_instance_b_cast_inputs.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: [requirements_IB.md](../requirements_IB.md): IB18, RL90, RL100.2, FD30.1, FD30.3, FD30.4.
-   2. Up-to-date specification: [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1-2.4.2, [instance_a_2_6.md](../instance_a_2_6.md): 2.6.1.4, [instance_a_5_3.md](../instance_a_5_3.md): 5.3.2.4, 5.3.3, 5.3.4.1, 5.3.5, 5.3.7, [files_new.md](../files_new.md): 3.3-3.4, [instance_b_new.md](../instance_b_new.md): 7, [instance_a_7_2.md](../instance_a_7_2.md): 7.2.2, [instance_a_7_3.md](../instance_a_7_3.md): 7.3.1, [instance_a_7_5.md](../instance_a_7_5.md): 7.5.
+   2. Up-to-date specification: [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1-2.4.2, [instance_a_2_6.md](../instance_a_2_6.md): 2.6.1.4, [instance_a_5_3.md](../instance_a_5_3.md): 5.3.2.4, 5.3.3, 5.3.4.1, 5.3.5, 5.3.7, [files_new_3.md](../files_new_3.md): 3.3-3.4, [instance_b_new.md](../instance_b_new.md): 7, [instance_a_7_2.md](../instance_a_7_2.md): 7.2.2, [instance_a_7_3.md](../instance_a_7_3.md): 7.3.1, [instance_a_7_5.md](../instance_a_7_5.md): 7.5.
    3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.1, 21.5.
    4. Gate locations: E32.3, E32.4 (Step 32); E01.1, E01.2 (Step 01).
    5. Design basis: none.
@@ -82,7 +82,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       44.
    5. `args`, `kwargs`, each container in them and each input tensor are unchanged after the call: the same
       members by identity, and the same dtype and values.
-   6. Each container kind of files_new.md: 3.4, with the result that instance_a_5_3.md: 5.3.5.3 and the answer to
+   6. Each container kind of files_new_3.md: 3.4, with the result that instance_a_5_3.md: 5.3.5.3 and the answer to
       Q39.1 define.
    7. A complex input, also one with the conj bit, is the same object in the result (instance_b_new.md: 7.4).
    8. An exception inside the cast leaves the method.

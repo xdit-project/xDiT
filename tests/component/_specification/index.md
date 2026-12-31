@@ -275,7 +275,7 @@ PM10 gives the order of the rules that select the outcome of a case.
 1. "Must" states a requirement.
 2. A requirement ID refers to the file `requirements_<prefix>.md` of its letter prefix, for example TD120 refers to requirements_TD.md. "TD120.2.3" refers to
    item 2.3 of TD120.
-3. `name=value` names a field and its value in a rank log record (HLS30). [files_new.md](files_new.md): 2 defines how the
+3. `name=value` names a field and its value in a rank log record (HLS30). [files_new_2.md](files_new_2.md): 2 defines how the
    records are encoded.
 4. Status names are in capital letters. A suffix `_A` or `_B`, for example DUMPED_A, only names the instance of the
    rank that has the status (HLS20). The A in CALL_A_NOT_FOUND and in CALL_A_NOT_APPROPRIATE is not such a suffix (HLS20).
@@ -308,7 +308,7 @@ These files contain binding statements and other up-to-date information.
 8. [_facts/index.md](_facts/index.md): reports about various experiments clarifying platform and implementation behavior.
 9. known_limitations.md: known limitations that aren't a future work
 10. future_work/index_new.md and files in `future_work/` directory linked from it are future work items.
-11. files_new.md: the JSON text that the harness writes and reads, the records of the rank logs (keys,
+11. [files_new.md](files_new.md): the JSON text that the harness writes and reads, the records of the rank logs (keys,
     JSON types and absent fields), and the data files of a call: names, content, and the permitted types of the inputs; the read of the rank logs and the append to them, and the record model of a rank log.
 12. processes_new.md: up-to-date statements related to the scope of [processes.md](processes.md): the command that starts the ranks, its print, and the time limits on top of torchrun.
 13. [instance_b_new.md](instance_b_new.md): up-to-date statements related to the scope of [instance_b.md](instance_b.md): the xDiT settings that only B gets, the blocked vendor packages and the matrix precision, the field `reference` of the rank input, the mantissa rule in the code, the weight cast, how A and B get the same ranks and the same cases, the cast of the inputs of A, and the deletion of the dumped files.

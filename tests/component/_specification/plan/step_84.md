@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
    the explicit approval of the user ([AGENTS.md](../../AGENTS.md)).
 4. **Authoritative references.**
    1. Requirements: HL70, TD75.4.
-   2. Up-to-date specification: [index.md](../index.md): 2.1.3, 2.3; [files_new.md](../files_new.md): 3.1; [instance_a_2_3.md](../instance_a_2_3.md): 2.3, [instance_a_3_3.md](../instance_a_3_3.md): 3.3.4, [instance_a_6_5.md](../instance_a_6_5.md): 6.5, [instance_a_7_8.md](../instance_a_7_8.md): 7.8; [component_paths_5.md](../component_paths_5.md): 5.2.6;
+   2. Up-to-date specification: [index.md](../index.md): 2.1.3, 2.3; [files_new_3.md](../files_new_3.md): 3.1; [instance_a_2_3.md](../instance_a_2_3.md): 2.3, [instance_a_3_3.md](../instance_a_3_3.md): 3.3.4, [instance_a_6_5.md](../instance_a_6_5.md): 6.5, [instance_a_7_8.md](../instance_a_7_8.md): 7.8; [component_paths_5.md](../component_paths_5.md): 5.2.6;
       [known_limitations.md](../known_limitations.md) and [future_work/index_new.md](../future_work/index_new.md), the limitations and deviations that are already documented.
    3. Handover notes: [su_index.md](../../su_index.md): 2-3; [su_instance_b.md](../../su_instance_b.md): 6;
       [su_processes.md](../../su_processes.md): 20-21; [su_unsupported.md](../../su_unsupported.md): 11; [su_future_work_index.md](../../su_future_work_index.md): 7;
@@ -56,7 +56,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_8_wan22_and_closure.md
       second definition of a rule. The document describes the current state only.
    3. **Content identifiers** (TD75.4: "consistent and documented"). The content identifiers are in
       `harness/data_files.py` (instance_a_2_3.md: 2.3). The step compares them with the
-      definition of files_new.md: 3.1: the same strings, and for each
+      definition of files_new_3.md: 3.1: the same strings, and for each
       identifier the content of its file. A second place of
       documentation follows the answer of Q84.3.
    4. **Document items without another owner.** The items of Q84.4, if its answer gives them to this step.

@@ -140,7 +140,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
             name and its signature.
          2. Do the rules of instance_a_2_7.md: 2.7.2.1 for a `str(e)` that raises, and for a format of the traceback that
             raises (no `traceback=`), apply to the `reason=` and `traceback=` texts of [instance_a_5.md](../instance_a_5.md): 5, [instance_a_7.md](../instance_a_7.md): 7?
-      3. Candidate owning file: instance_a_2_3.md: 2.3, instance_a_2_7.md: 2.7.2, and [files_new.md](../files_new.md): 2.7 if the rule
+      3. Candidate owning file: instance_a_2_3.md: 2.3, instance_a_2_7.md: 2.7.2, and [files_new_2.md](../files_new_2.md): 2.7 if the rule
          for the traceback applies to the records of a call (candidate; the user decides).
       4. Used by: Steps 25 and 27. If the definition puts the function into `rank_log.py`, Step 25 adds it there and
          makes `end_with_exception()` call it; the interface of `end_with_exception()` (Step 15) stays.

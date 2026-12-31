@@ -54,7 +54,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
       3. It selects the run mode. Without `--xdit_allow_rerun`, the mode is always the fresh run (PI40, PI60.2.1).
          With the option, the rule of PI60.2.2 applies, with the definitions of E62.6. The fixture reads the rank
          logs only through the reader of Step 37 and the aggregator of Step 66
-         ([files_new.md](../files_new.md): 4-5): N of an instance is the `world_size` value in the
+         ([files_new_4.md](../files_new_4.md): 4, [files_new_5.md](../files_new_5.md): 5): N of an instance is the `world_size` value in the
          log of rank 0, and a rank log that does not exist is a log without records (HL120).
       4. It exposes the run mode as E62.2 defines, so that other test code can use it (PI60.2).
       5. In a fresh run, after it selected the mode and before the first configuration fixture runs, it deletes the

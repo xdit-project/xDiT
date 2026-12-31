@@ -70,19 +70,19 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          7. how an output without a metric value appears (a leaf that TM10 compares exactly, or an output whose
             metrics cannot be computed); TM60 requires the comparison results, and TM70.5.3.2 has only a metrics
             dictionary;
-         8. whether the record uses the encoder of [files_new.md](../files_new.md): 1.4, which accepts only the exact
-            built-in types. Not asked here: the encoding of the file is `utf-8` (files_new.md: 1.3).
+         8. whether the record uses the encoder of [files_new_1.md](../files_new_1.md): 1.4, which accepts only the exact
+            built-in types. Not asked here: the encoding of the file is `utf-8` (files_new_1.md: 1.3).
       2. Fixed by the sources: the fields (TM70); the timestamp format `YYYY-MM-DDThh:mm:ssZ` in UTC (TM70.1); one
          record for each run of the test function that computed at least one metric value, and no change of the file
          otherwise (TM60; [su_checks.md](../../su_checks.md): 4); the path (PI20.2.2,
          `metrics_file_path()` of [Appendix A](../requirements_appendix_a.md)); strict JSON, and the strings `"NaN"`,
          `"Infinity"` and `"-Infinity"` only in the float-typed metric value fields ([requirements_HL.md](../requirements_HL.md): HL160;
-         files_new.md: 1.6); a tolerance value is finite
+         files_new_1.md: 1.6); a tolerance value is finite
          (test_definition_5_1.md: 5.1.4). Defined by another entity, and not asked
          again here: `ensure_ascii` of the metrics file follows the location of E13.3 (Step 13); E13.3.1.3 asks
          whether one value applies to every JSON text of the harness. A call identifier and an output name can
          contain characters other than ASCII ([requirements_CP.md](../requirements_CP.md): CP30).
-      3. Candidate owning file: `files_new.md`. Candidate;
+      3. Candidate owning file: [files_new.md](../files_new.md). Candidate;
          the user decides.
       4. Used by: Steps 70, 71, and Step 78 (its tests assert the records of the metrics file).
       5. User decisions: the scope of the float strings (HL160).
@@ -204,7 +204,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          metrics file (TM60); the outputs file of the replay of the inputs of A is not a file of a DUMPED record, so
          RL120 and TD150 do not delete it ([instance_a_9.md](../instance_a_9.md): 9); the writer of the rank
          creates its file with the mode `"x"` ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.1), so the append uses
-         the helper of E36.4; the record format and the encoder are those of files_new.md: 1-2. E36.4
+         the helper of E36.4; the record format and the encoder are those of files_new_1.md: 1, [files_new_2.md](../files_new_2.md): 2. E36.4
          (Step 36) defines the helper, what the append of PI30 does with a rank log that does not exist,
          and who guarantees that no process of the instance writes the file; this entity does not ask these points
          again.
@@ -238,7 +238,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
 4. **Single-step questions.**
    1. Step 66:
       1. **Q66.1.** Which outcome and which message result from each record in `invalid_records`
-         (files_new.md: 5.3.1), also from a record that names no case, and for a case that a rerun skips? Step 66 gives
+         ([files_new_5.md](../files_new_5.md): 5.3.1), also from a record that names no case, and for a case that a rerun skips? Step 66 gives
          the records with the instance and the rank, and Step 67 has the rule of the outcome. Evidence: the fold of Step 37 finds these records,
          and the harness never ignores them (User's decision). HLS30 calls three field combinations an error and gives
          no outcome. PM40.1 names only the sequences that HLS17 permits. The writer does not check HLS30, and "The tests

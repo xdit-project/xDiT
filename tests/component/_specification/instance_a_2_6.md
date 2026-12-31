@@ -28,7 +28,7 @@ See instance_a.md
       the mode around a call, and the rank does not restore such a change in the replay.
    5. It runs phase=loading, phase=run, phase=after_run, phase=replay and phase=cleanup ([instance_a_4.md](instance_a_4.md): 4, [instance_a_5.md](instance_a_5.md): 5, [instance_a_6.md](instance_a_6.md): 6, [instance_a_7.md](instance_a_7.md): 7, [instance_a_8.md](instance_a_8.md): 8).
    6. It writes `finished=true` (RL130), and `main()` returns 0 (instance_a_2_7.md: 2.7, instance_a_8.md: 8).
-2. **Records of instance_a.md: 2, instance_a_3.md: 3, instance_a_4.md: 4, instance_a_8.md: 8.** [files_new.md](files_new.md): 2 defines the encoding, the keys and the JSON types of the fields.
+2. **Records of instance_a.md: 2, instance_a_3.md: 3, instance_a_4.md: 4, instance_a_8.md: 8.** [files_new_2.md](files_new_2.md): 2 defines the encoding, the keys and the JSON types of the fields.
 
    | Record | When | Requirement |
    |---|---|---|

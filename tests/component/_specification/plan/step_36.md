@@ -18,10 +18,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       1. Fixed by the sources:
          1. One reader of the rank logs serves the launcher, the pytest part and `InstanceB`. Its module imports
             no torch at module level, because `harness/instance_b.py` uses it
-            ([files_new.md](../files_new.md): 4;
+            ([files_new_4.md](../files_new_4.md): 4;
             [instance_a_2_3.md](../instance_a_2_3.md): 2.3, 2.3.3).
          2. A record is one line of strict JSON that ends with `\n`, in a file with the encoding `utf-8`
-            ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.1-2.5.2). files_new.md: 4.2.1 gives the rule for a last line without `\n`.
+            ([instance_a_2_5.md](../instance_a_2_5.md): 2.5.1-2.5.2). files_new_4.md: 4.2.1 gives the rule for a last line without `\n`.
          3. `InstanceB` reads a record with `record.get("status")` and `record["call"]`
             ([instance_a_6_4.md](../instance_a_6_4.md): 6.4.1.1).
          4. The launcher reads the rank logs periodically while the instance runs ([requirements_TD.md](../requirements_TD.md): TD110), and it reads all rank
@@ -36,16 +36,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             `-Infinity`, and a key that an object has two times).
          3. The exception types for an I/O error and for a corrupt record.
          4. The module or the modules of the reader, the append helper and the record model.
-      3. Candidate owning file (candidate; the user decides): files_new.md.
+      3. Candidate owning file (candidate; the user decides): [files_new.md](../files_new.md).
       4. Used by: Steps 37, 38, 56, 57, 66.
       5. User decisions: none in the sources.
    2. **E36.2: truncated-line rule.**
       1. Fixed by the sources:
          1. After a kill, the last line of a rank log can have no `\n`. The launcher starts its own records on
-            a line of their own (files_new.md: 4.2).
-         2. The launcher, the pytest part and `InstanceB.after_run_shared()` skip only a truncated line (files_new.md: 4.2.1-4.2.2). They still raise
+            a line of their own (files_new_4.md: 4.2).
+         2. The launcher, the pytest part and `InstanceB.after_run_shared()` skip only a truncated line (files_new_4.md: 4.2.1-4.2.2). They still raise
             for an I/O error and for an unexpected corrupt record
-            (files_new.md: 4.1.2;
+            (files_new_4.md: 4.1.2;
             instance_a_6_4.md: 6.4.1.2). E36.3 gives the rule for a file that does not
             exist.
       2. Undefined:
@@ -89,11 +89,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
             each rank log (PI30).
          3. Each record has the UTC timestamp of RL10. The rank and the launcher delete nothing from the file
             (RL10).
-         4. The rank logs use strict JSON (HL160; files_new.md: 1.3).
+         4. The rank logs use strict JSON (HL160; [files_new_1.md](../files_new_1.md): 1.3).
       2. Undefined:
          1. The name, the signature and the module of the helper.
          2. Which function makes the line of an appended record (the timestamp, the encoding and the `\n`)? The form
-            of the record and its encoder are fixed (files_new.md: 1-2).
+            of the record and its encoder are fixed (files_new_1.md: 1, [files_new_2.md](../files_new_2.md): 2).
          3. Does each append add `\n` after a last byte that is not `\n`, or only an append of the launcher?
          4. A rank log that does not exist: the launcher creates it (RL10). What does the append of PI30 do?
          5. Does the helper flush and close the file at each call, and does it call `os.fsync()`? The rule "no
@@ -123,7 +123,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          5. The deadline of a call runs from the record of its starting status (ABOUT_TO_START, PRE_FIDELITY or
             PRE_REPLAY) to the record of its ending status (TD100.3). The launcher (Step 56) thus needs the
             timestamp of the record that opened each open call, and it has no decoder of its own.
-         6. The record `audit_issues=` of B has no `case=`, no `call=` and no `status=` ([instance_a_5_1.md](../instance_a_5_1.md): 5.1.4.1, files_new.md: 2.5). The pytest part needs its text for each rank ([requirements_PM.md](../requirements_PM.md): PM95).
+         6. The record `audit_issues=` of B has no `case=`, no `call=` and no `status=` ([instance_a_5_1.md](../instance_a_5_1.md): 5.1.4.1, files_new_2.md: 2.5). The pytest part needs its text for each rank ([requirements_PM.md](../requirements_PM.md): PM95).
       2. Undefined:
          1. The content of the status table: only the HLS16 class of each call status for A and for B, or also
             the columns of HLS17 that Step 66 validates (scope, writer, permitted previous statuses)?
@@ -217,11 +217,11 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 
    | Entity | Defined in (file, section) |
    |---|---|
-   | E36.1 API of the reader | files_new.md: 4 (introduction), 4.1; instance_a_2_5.md: 2.5.2 for `record_time()`; instance_a_2_3.md: 2.3 for the modules |
-   | E36.2 Truncated-line rule | files_new.md: 4.2 |
-   | E36.3 Rule for a rank log that does not exist | files_new.md: 4.3, 5.4 |
-   | E36.4 Append helper | files_new.md: 4 (introduction), 4.4 |
-   | E36.5 Record model | files_new.md: 5 |
+   | E36.1 API of the reader | files_new_4.md: 4 (introduction), 4.1; instance_a_2_5.md: 2.5.2 for `record_time()`; instance_a_2_3.md: 2.3 for the modules |
+   | E36.2 Truncated-line rule | files_new_4.md: 4.2 |
+   | E36.3 Rule for a rank log that does not exist | files_new_4.md: 4.3, [files_new_5.md](../files_new_5.md): 5.4 |
+   | E36.4 Append helper | files_new_4.md: 4 (introduction), 4.4 |
+   | E36.5 Record model | files_new_5.md: 5 |
    | E36.6 Additions for B to the shared code | harness_tests.md: 7.1.4-7.1.5 |
 
 7. **Pass criteria.**

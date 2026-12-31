@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    2. `<harness tests>/test_after_run.py` (suggested; location from Step 01).
 4. **Authoritative references.**
    1. Requirements: RL80, RL120, IA30 ([requirements_IA.md](../requirements_IA.md)), HLS17 rows 19, 20 and 26 ([requirements_HLS.md](../requirements_HLS.md)).
-   2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_5_8.md](../instance_a_5_8.md): 5.8, [instance_a_6_1.md](../instance_a_6_1.md): 6.1, [instance_a_6_3.md](../instance_a_6_3.md): 6.3, [files_new.md](../files_new.md): 2; the location of E23.5 in the table
+   2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_5_8.md](../instance_a_5_8.md): 5.8, [instance_a_6_1.md](../instance_a_6_1.md): 6.1, [instance_a_6_3.md](../instance_a_6_3.md): 6.3, [files_new_2.md](../files_new_2.md): 2; the location of E23.5 in the table
       of Step 23; the location of E13.4 (`warnings=`).
    3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 23.
    4. Design basis: none.

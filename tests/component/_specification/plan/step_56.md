@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
 4. **Authoritative references.**
    1. Requirements: TD100, TD110, TD120.2.1, RL10, RL20, RL70, RL125, RL130,
       [requirements_HLS.md](../requirements_HLS.md): HLS16, [requirements_HL.md](../requirements_HL.md): HL120.
-   2. Up-to-date specification: [files_new.md](../files_new.md): 4.1.3, 4.2, 5; [test_definition_6.md](../test_definition_6.md): 6;
+   2. Up-to-date specification: [files_new_4.md](../files_new_4.md): 4.1.3, 4.2, [files_new_5.md](../files_new_5.md): 5; [test_definition_6.md](../test_definition_6.md): 6;
       [instance_a_2_1.md](../instance_a_2_1.md): 2.1.2, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.2, 2.5.4, [instance_a_5_6.md](../instance_a_5_6.md): 5.6.5, [instance_a_5_7.md](../instance_a_5_7.md): 5.7, [instance_a_6.md](../instance_a_6.md): 6, [instance_a_7.md](../instance_a_7.md): 7 (paragraph "Deadlines"), [instance_a_8.md](../instance_a_8.md): 8.1, 8.5.
    3. Handover notes: [su_processes.md](../../su_processes.md): 3, 14, 20, 23, 25.
    4. The locations of E52.2, E52.8 and E52.9 in the table of Step 52, and of E36.1, E36.2, E36.3 and E36.5 in the
@@ -26,7 +26,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       log from `read_rank_log()` of Step 37, which reads the whole rank log at each poll: the last `phase=` record with its timestamp, the latest
       `duration_excluded`, the open calls (HLS16.1) with the timestamp of the record that opened each, the timestamp
       of the last record, and `finished=true`. The step has no parser, no list of statuses and no list of classes of
-      its own (plan.md: 2.5; [index.md](../index.md): 2.1.6). A truncated line at the end of a rank log is normal while the rank writes it, and the read skips it (files_new.md: 4.2.4).
+      its own (plan.md: 2.5; [index.md](../index.md): 2.1.6). A truncated line at the end of a rank log is normal while the rank writes it, and the read skips it (files_new_4.md: 4.2.4).
    2. **Ranks.** The monitor checks the ranks 0 to N-1, with N from the launcher. It does not infer the ranks from
       the files that exist (HL120).
    3. **Deadlines of a rank.** instance_a_2_1.md: 2.1.2 gives the deadline of each phase:

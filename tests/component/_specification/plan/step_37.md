@@ -17,7 +17,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 4. **Authoritative references.**
    1. Requirements: [requirements_HL.md](../requirements_HL.md): HL120, HL160; HLS15-HLS16, HLS30; [requirements_RL.md](../requirements_RL.md): RL10, RL20, RL30,
       RL70, RL130; [requirements_TD.md](../requirements_TD.md): TD100.3-TD100.4, TD110, TD120, TD150; [requirements_PI.md](../requirements_PI.md): PI30, PI60.2.2; [requirements_PM.md](../requirements_PM.md): PM90, PM95.
-   2. Up-to-date specification: instance_a_2_3.md: 2.3, 2.3.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1-2.5.2, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.1, [files_new.md](../files_new.md): 1-2, 4-5;
+   2. Up-to-date specification: instance_a_2_3.md: 2.3, 2.3.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1-2.5.2, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.1, [files_new_1.md](../files_new_1.md): 1, [files_new_2.md](../files_new_2.md): 2, [files_new_4.md](../files_new_4.md): 4, [files_new_5.md](../files_new_5.md): 5;
       [index.md](../index.md): 2.1.6.
    3. Handover notes: none.
    4. Gate locations: E36.1-E36.5 ([step_36.md](step_36.md): 6); E13.1-E13.5 (Step 13); E01.1, E01.2 (Step 01).
@@ -25,23 +25,23 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 5. **Answers to single-step questions.** None.
 6. **Scope and key invariants.**
    1. One reader serves the launcher, the pytest part and `InstanceB`
-      (files_new.md: 4). No other step has a decoder of a line of a rank log.
+      (files_new_4.md: 4). No other step has a decoder of a line of a rank log.
    2. The read of a whole file returns the records of the file in file order, with the API of the location of
       E36.1. It skips the truncated lines by the rule of the location of E36.2, and it applies the rule of the location of E36.3
       for a file that does not exist. It raises for an I/O error and for an unexpected corrupt record
       (instance_a_6_4.md: 6.4.1.2). It decodes with the strict decoder of Step 14 (E13.5).
-   3. The launcher polls with the same read of a whole file (files_new.md: 4.1.3). The code keeps no offset and no state between two reads. The launcher polls before a rank creates its log (TD100.4, TD110), so a file that does not exist is
-      not an error for the launcher (files_new.md: 5.4.1).
+   3. The launcher polls with the same read of a whole file (files_new_4.md: 4.1.3). The code keeps no offset and no state between two reads. The launcher polls before a rank creates its log (TD100.4, TD110), so a file that does not exist is
+      not an error for the launcher (files_new_5.md: 5.4.1).
    4. The append helper appends records to a rank log, with the API of the location of E36.4:
       1. Each appended record has the UTC timestamp of RL10 with the key of E13.1, and it is strict JSON (HL160).
          The helper never changes and never deletes a line that exists (RL10).
-      2. The form of an appended record and its encoder are those of files_new.md: 1-2. The location of E36.4
+      2. The form of an appended record and its encoder are those of files_new_1.md: 1, files_new_2.md: 2. The location of E36.4
          says which function makes the line of a record (the timestamp, the encoding and the `\n`), how the helper
          ends an incomplete last line, what it does for a file that does not exist, and how it writes. This step
          decides none of these points.
       3. `record_line()` of `rank_log.py` makes the line. This step adds `record_time()` to `rank_log.py`
          (instance_a_2_5.md: 2.5.2), so that the format of the timestamp stays in one module. It copies no encoding rule and no timestamp format.
-      4. An appended record never has the key `duration_excluded` (files_new.md: 2.5). `record_line()` of `rank_log.py` (instance_a_2_5.md: 2.5.2) does not reject this key, because the writer of the rank passes it in phase=run. Thus, if the location of E36.4 makes the helper use `record_line()`, the code of this step makes sure that no appended record has the key.
+      4. An appended record never has the key `duration_excluded` (files_new_2.md: 2.5). `record_line()` of `rank_log.py` (instance_a_2_5.md: 2.5.2) does not reject this key, because the writer of the rank passes it in phase=run. Thus, if the location of E36.4 makes the helper use `record_line()`, the code of this step makes sure that no appended record has the key.
    5. The status table holds, for each call status and for each of A and B, the HLS16 class. The location of E36.5
       gives its other content. No other step has a list of open, settled or pending statuses.
    6. The fold of one rank log gives the data that the requirements make the consumers read, in the form of the
@@ -57,9 +57,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       6. the case-level statuses of each case, and the positions of its `pass=true` records (HLS15.2, PI30);
       7. the instance-level statuses with their reasons (HLS15.3, TD120.1);
       8. the text of the record `audit_issues=` (PM95);
-      9. the records that break a rule (files_new.md: 5.3.1).
+      9. the records that break a rule (files_new_5.md: 5.3.1).
    7. The rule for N of the pytest part: N of an instance is the `world_size` value in the log of rank 0. If that
-      log does not exist or has no `world_size` value, the instance has no records, but invalid records in this log raise `ValueError` (files_new.md: 5.4.2). A log of a rank 0 to N-1 that
+      log does not exist or has no `world_size` value, the instance has no records, but invalid records in this log raise `ValueError` (files_new_5.md: 5.4.2). A log of a rank 0 to N-1 that
       does not exist is a log without records. The code never lists a directory to find the ranks (HL120).
    8. The modules import no torch and no xfuser at module level
       (instance_a_2_3.md: 2.3, 2.3.3).
@@ -78,17 +78,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       caller rule of the location of E36.3; an unexpected corrupt record raises; an I/O error raises; a line that
       the strict decoder of E13.5 rejects.
    2. Reads during a run: a file that does not exist, and then exists; records that arrive between two reads; an incomplete last line that is a complete record at the next read.
-   3. Append helper: a file whose last byte is `\n`; a file whose last line is a complete record without `\n`, and a file with an incomplete last line, with the results of files_new.md: 4.2.2; a second append after each of them; for a rank log that is cut at each position, the reads before and after the append give the same records of the rank, also for a cut inside and directly after a mark `[truncated]`; the timestamp has the format of RL10; the lines before the
+   3. Append helper: a file whose last byte is `\n`; a file whose last line is a complete record without `\n`, and a file with an incomplete last line, with the results of files_new_4.md: 4.2.2; a second append after each of them; for a rank log that is cut at each position, the reads before and after the append give the same records of the rank, also for a cut inside and directly after a mark `[truncated]`; the timestamp has the format of RL10; the lines before the
       append are byte-equal after it; a record with a non-finite `float` is rejected; the read of item: 8.1 returns
       each appended record; a file that does not exist, as the location of E36.4 says; the form of an appended
-      record (key names, booleans, characters outside ASCII), as files_new.md: 1-2 says; no appended record has
+      record (key names, booleans, characters outside ASCII), as files_new_1.md: 1, files_new_2.md: 2 says; no appended record has
       the key `duration_excluded` (item: 6.4.4), also after a record of the rank in phase=run.
    4. Status table: the class of each call status for A and for B. The expected values are literal lists in the
       test, copied from HLS16.
    5. Fold: logs with nested open calls; a call with DUMPED in A and in B; a call with a status of the fidelity
       check in A and in B; case-level and instance-level statuses; `pass=true`, before and after a case-level status of the same case; `phase=` records with
       `duration_excluded`; records that the launcher appended; the timestamp of the record that opened each open
-      call; a log with and without the record `audit_issues=`; each kind of record of files_new.md: 5.3.1, which changes only `last_time` and `invalid_records` and raises nothing, also `pass="false"`, `pass=false`, `duration_excluded="1"`, `duration_excluded=1` and an integer of 401 digits for this key, `warnings=7`, `files=[[]]`, a DUMPED record without `files`, a REPLAYED record without `file`, and a `world_size` with the value `true`, `1.0`, `0` or `null`.
+      call; a log with and without the record `audit_issues=`; each kind of record of files_new_5.md: 5.3.1, which changes only `last_time` and `invalid_records` and raises nothing, also `pass="false"`, `pass=false`, `duration_excluded="1"`, `duration_excluded=1` and an integer of 401 digits for this key, `warnings=7`, `files=[[]]`, a DUMPED record without `files`, a REPLAYED record without `file`, and a `world_size` with the value `true`, `1.0`, `0` or `null`.
    6. Rule for N: the log of rank 0 with `started=true`, with `started=false`, absent, and without `world_size`; a `started` record with a wrong `world_size` or with `started="true"` and no valid `started` record after it, and a valid `started` record without `world_size` before a second one that has it, raise `ValueError` with the invalid records; with a valid `started` record after an invalid one, the valid one gives N;
       the log of rank 1 absent; a directory with a file of a rank above N-1, which the code ignores.
    7. In a separate interpreter, an import of each module puts no `torch`, no `xfuser` and no `pytest` module
@@ -99,7 +99,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    2. Checklist:
       1. Each name and signature is in the location of E36.1, E36.4 or E36.5.
       2. One decoder of a line; one status table.
-      3. The form of an appended record and its encoder are those of files_new.md: 1-2. The function that makes its
+      3. The form of an appended record and its encoder are those of files_new_1.md: 1, files_new_2.md: 2. The function that makes its
          line, the `\n` rule and the flush are those of the location of E36.4. The
          modules hold no copy of an encoding rule or of the timestamp format of `rank_log.py`.
       4. No `os.listdir()`, `glob` or other directory listing in the rule for N.

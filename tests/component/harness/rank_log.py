@@ -30,7 +30,7 @@ def record_line(fields: dict[str, object]) -> str:
 
     Does not change `fields`. Raises `ValueError` if `fields` has the key `timestamp`, and the exceptions of
     `encode_json()`. Accepts the key `duration_excluded`, which only a record of the rank in phase=run may have
-    (files_new.md: 2.5): each other caller makes sure that `fields` does not have it.
+    (files_new_2.md: 2.5): each other caller makes sure that `fields` does not have it.
     """
     if "timestamp" in fields:
         raise ValueError("the key 'timestamp' is reserved: each record gets it automatically")
@@ -184,7 +184,7 @@ def problem_fields(problem: Problem, text_key: str = "reason") -> dict[str, obje
     """Return the fields of a record for `problem`: its text under `text_key`, and `traceback` if it has one."""
     text, traceback_text = problem
     fields = {text_key: text}
-    # A field that does not apply is absent and never null (files_new.md: 2.3).
+    # A field that does not apply is absent and never null (files_new_2.md: 2.3).
     if traceback_text is not None:
         fields["traceback"] = traceback_text
     return fields

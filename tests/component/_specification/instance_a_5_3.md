@@ -14,7 +14,7 @@ save that raises returns no warnings, so the warnings that it found are lost. Re
 to which they apply, and its record gives the problem (instance_a_5_5.md: 5.5).
 
 1. **One file and one `torch.save()` call.** The file holds the arguments `args` and `kwargs`, the random-number
-   states, and the data pointers of item: 5.3.6. [files_new.md](files_new.md): 3.1-3.2 gives the content identifier and the form of the file.
+   states, and the data pointers of item: 5.3.6. [files_new_3.md](files_new_3.md): 3.1-3.2 gives the content identifier and the form of the file.
    1. Reason for one `torch.save()` call: `torch.save()` deduplicates the storages with a map that exists only during
       one call (`id_map`,
       [serialization.py:1234](../../../../../venv/lib/python3.12/site-packages/torch/serialization.py#L1234-L1234),
@@ -30,7 +30,7 @@ to which they apply, and its record gives the problem (instance_a_5_5.md: 5.5).
       basenames differ only in the content identifier, and the check in RL60.2 avoids a save of the inputs that RL60.4
       could not use.
    2. The types of the inputs (FD30.3), cycle absence, and dataclass field readability: the walk of item: 5.3.7 checks each
-      value against the closed set of permitted types of files_new.md: 3.3-3.4 and rejects cyclic
+      value against the closed set of permitted types of files_new_3.md: 3.3-3.4 and rejects cyclic
       container references and uninitialized dataclass fields (`AttributeError`) with `UnsupportedData` (User's
       decision).
    3. The dtype of each input tensor (item: 5.3.3).
@@ -109,7 +109,7 @@ to which they apply, and its record gives the problem (instance_a_5_5.md: 5.5).
       ```
 
       1. It calls `replace` once for each distinct tensor object and puts the result at each place of this object. `replace` returns its argument for a tensor that stays the same object.
-      2. It makes each container new, also a container without a replaced tensor, except for an empty `tuple`, because Python has only one such object. It never changes `args`, `kwargs` or an object in them. The values of files_new.md: 3.3 stay the same objects.
+      2. It makes each container new, also a container without a replaced tensor, except for an empty `tuple`, because Python has only one such object. It never changes `args`, `kwargs` or an object in them. The values of files_new_3.md: 3.3 stay the same objects.
       3. It memoizes **both** containers and tensors by `id()`, so an object that the inputs contain several times is one object in the copy (FD30.1).
       4. It makes a `tuple`, a `list`, a `dict` and an `OrderedDict` with their type, a `defaultdict` with the `default_factory` of the original, and a named tuple with `type(obj)(*items)` ([known_limitations.md](known_limitations.md): 60).
       5. It makes a dataclass instance without a call of its class: `new = object.__new__(type(obj))`, and then `object.__setattr__(new, name, value)` for each attribute of item: 5.3.7.2. Reasons: `type(obj)(**field_values)` raises `TypeError` for a class with a field of `field(init=False)`, it loses an attribute that is not a field without an error, and it runs `__post_init__()` again. `copy.copy()` alone keeps the original tensors. With the same loop after it, the copy can keep an uncast tensor in an attribute that only a hand-written `__slots__` of a base class declares, without an error ([dataclass-shallow-copy.md](_facts/dataclass-shallow-copy.md): fact 2); with this copy, a read of the attribute raises. `object.__setattr__()` also works for a frozen dataclass ([dataclass-copy-attributes.md](_facts/dataclass-copy-attributes.md): facts 2-3). known_limitations.md: 56 gives the case that this copy does not cover.
@@ -128,8 +128,8 @@ to which they apply, and its record gives the problem (instance_a_5_5.md: 5.5).
    ```
 
    It returns each distinct tensor object once, under the name of its first place, in the order of the walk. It raises `UnsupportedData` for each value that item: 5.3.2.2-5.3.2.3 rejects.
-   1. files_new.md: 3.3-3.4 lists the permitted types and the order of the checks. The walk tracks the `id()` of each active ancestor container on the current recursion path to reject cyclic containers. It visits the items of a container in their order, first `args` and then `kwargs`. The save and the read keep this order, so the names of a tensor are the same in the run and in the replay ([leaf-types-save-round-trip.md](_facts/leaf-types-save-round-trip.md): fact 3).
-   2. In a dataclass instance, the walk visits the attributes `{f.name: getattr(obj, f.name) for f in dataclasses.fields(obj)} | getattr(obj, "__dict__", {})`, in this order. Reason for the attributes that are not fields: `torch.save()` writes them too (dataclass-copy-attributes.md: fact 1; known_limitations.md: 56 gives an exception), so the walk over the fields only would miss their tensors. An example is the value that a `functools.cached_property` stored. An attribute with a value that files_new.md: 3.3-3.4 does not permit makes the call UNSUPPORTED.
+   1. files_new_3.md: 3.3-3.4 lists the permitted types and the order of the checks. The walk tracks the `id()` of each active ancestor container on the current recursion path to reject cyclic containers. It visits the items of a container in their order, first `args` and then `kwargs`. The save and the read keep this order, so the names of a tensor are the same in the run and in the replay ([leaf-types-save-round-trip.md](_facts/leaf-types-save-round-trip.md): fact 3).
+   2. In a dataclass instance, the walk visits the attributes `{f.name: getattr(obj, f.name) for f in dataclasses.fields(obj)} | getattr(obj, "__dict__", {})`, in this order. Reason for the attributes that are not fields: `torch.save()` writes them too (dataclass-copy-attributes.md: fact 1; known_limitations.md: 56 gives an exception), so the walk over the fields only would miss their tensors. An example is the value that a `functools.cached_property` stored. An attribute with a value that files_new_3.md: 3.3-3.4 does not permit makes the call UNSUPPORTED.
    3. The walk names each value with the syntax of the output
       names of TM40 ([test_definition_5_2.md](test_definition_5_2.md): 5.2), relative to the arguments: for example
       `args[0]`, `kwargs["hidden_states"]` or `kwargs["x"][1].hidden` (where `.hidden` is an attribute of a

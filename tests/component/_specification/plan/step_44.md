@@ -17,7 +17,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
 4. **Authoritative references.**
    1. Requirements: FD30.1, FD30.4-FD30.6, [requirements_RL.md](../requirements_RL.md): RL60, [requirements_HL.md](../requirements_HL.md): HL100, HL140.
    2. Up-to-date specification: [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3.7, [instance_a_5_3.md](../instance_a_5_3.md): 5.3 (the text before instance_a_5_3.md: 5.3.1, and
-      instance_a_5_3.md: 5.3.4-5.3.7), [instance_a_5_5.md](../instance_a_5_5.md): 5.5.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2.2.3, [instance_a_7_5.md](../instance_a_7_5.md): 7.5; [files_new.md](../files_new.md): 3.2.1, 3.3-3.4.
+      instance_a_5_3.md: 5.3.4-5.3.7), [instance_a_5_5.md](../instance_a_5_5.md): 5.5.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2.2.3, [instance_a_7_5.md](../instance_a_7_5.md): 7.5; [files_new_3.md](../files_new_3.md): 3.2.1, 3.3-3.4.
    3. Facts: [save-nondivisible-storage.md](../_facts/save-nondivisible-storage.md).
    4. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.2-21.3, 21.5-21.6, 22.11.
    5. Design basis: none.
@@ -68,7 +68,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       4. a name that is missing in `read.data_ptrs` raises. This shows a defect, for example of `cast_inputs_of_a()`, and the exception ends the rank
          ([instance_a_7_3.md](../instance_a_7_3.md): 7.3.5, instance_a_7_5.md: 7.5.4).
    7. The signature `save_inputs(path, args, kwargs, rng_states) -> list[str]` and the payload of the inputs file
-      (files_new.md: 3.2.1) do not change in this step: the data pointers are in the file from Step 19 on. The capture (Step 25) already puts the warnings that
+      (files_new_3.md: 3.2.1) do not change in this step: the data pointers are in the file from Step 19 on. The capture (Step 25) already puts the warnings that
       `save_inputs()` returns into the record of the call (FD30.6). Step 27 holds the call of `alignment_warnings()` in `replay.py`, the test of its warnings in the record that ends the procedure, and the defect test for an exception of the function ([step_27.md](step_27.md): 6.3.3, 8.7, 8.9).
       This step changes only the body and the docstring of the function, which says until now that the check is not implemented, and no line of `replay.py`.
    8. The texts of the warnings follow the answer to Q44.1. A text names the inputs with the names of
@@ -96,7 +96,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
       the type `torch.nn.Parameter`: the read gives this type and `requires_grad` of the input
       (su_harness_tests_new_file.md: 22.11).
    5. After `save_inputs()`, the inputs of the call are the same objects on the same storages. The rebuild keeps
-      one object for an object that the inputs contain two times, for each container of files_new.md: 3.4.
+      one object for an object that the inputs contain two times, for each container of files_new_3.md: 3.4.
    6. The data pointers in the file are those of the run, also for a tensor that the save clones.
    7. An exception of a clone (the test replaces `UntypedStorage.clone`) leaves `save_inputs()`, and no file
       exists after it.

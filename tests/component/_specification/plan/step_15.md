@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 4. **Authoritative references.**
    1. Requirements: RL10 ([requirements_RL.md](../requirements_RL.md)), RL20, RL70, HLS30 ([requirements_HLS.md](../requirements_HLS.md)), HL80 ([requirements_HL.md](../requirements_HL.md)), HL160;
       [requirements_appendix_a.md](../requirements_appendix_a.md) (`rank_log_name()`).
-   2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5, [instance_a_2_7.md](../instance_a_2_7.md): 2.7, [files_new.md](../files_new.md): 1-2.
+   2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5, [instance_a_2_7.md](../instance_a_2_7.md): 2.7, [files_new_1.md](../files_new_1.md): 1, [files_new_2.md](../files_new_2.md): 2.
    3. Facts: [format-exception-failures.md](../_facts/format-exception-failures.md) (a test for Q15.3), [failed-flush-partial-line.md](../_facts/failed-flush-partial-line.md), [open-errors-not-oserror.md](../_facts/open-errors-not-oserror.md).
    4. Gate locations: the table of Step 13 for E13.1 and E13.3.
    5. Design basis: none.

@@ -172,12 +172,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 
    | Entity | Defined in (file, section) |
    |---|---|
-   | E13.1 Record fields: keys and value types | files_new.md: 2, and instance_a_2_5.md: 2.5.2.1 for the key `timestamp` |
-   | E13.2 JSON type of `started`, `finished`, `pass` and `world_size` | files_new.md: 2.5 |
-   | E13.3 `ensure_ascii` | files_new.md: 1.3 |
-   | E13.4 Form of `warnings=` | files_new.md: 2.4 |
-   | E13.5 Strict decoding | files_new.md: 1.5 |
-   | E13.6 `RankInput` JSON form | instance_a_2_2.md: 2.2.2-2.2.4, and files_new.md: 1.3-1.5 for the encoder and the decoder |
+   | E13.1 Record fields: keys and value types | [files_new_2.md](../files_new_2.md): 2, and instance_a_2_5.md: 2.5.2.1 for the key `timestamp` |
+   | E13.2 JSON type of `started`, `finished`, `pass` and `world_size` | files_new_2.md: 2.5 |
+   | E13.3 `ensure_ascii` | [files_new_1.md](../files_new_1.md): 1.3 |
+   | E13.4 Form of `warnings=` | files_new_2.md: 2.4 |
+   | E13.5 Strict decoding | files_new_1.md: 1.5 |
+   | E13.6 `RankInput` JSON form | instance_a_2_2.md: 2.2.2-2.2.4, and files_new_1.md: 1.3-1.5 for the encoder and the decoder |
 
 7. **Pass criteria.**
    1. Each entity of item: 3 has a location in the table of item: 6, and the text at that location answers each

@@ -36,7 +36,7 @@ See [instance_a.md](instance_a.md)
    The writer does not read field values to infer the phase. For each record, the writer:
    1. adds the timestamp in UTC, in the ISO 8601 format `YYYY-MM-DDThh:mm:ssZ` (RL10; 1-second resolution is kept), under the key `timestamp`;
    2. in phase=run, adds `duration_excluded` (item: 2.5.4);
-   3. encodes the record as one line with strict JSON (`allow_nan=False`, [requirements_HL.md](requirements_HL.md): HL160; [files_new.md](files_new.md): 1-2), writes the line
+   3. encodes the record as one line with strict JSON (`allow_nan=False`, [requirements_HL.md](requirements_HL.md): HL160; [files_new_1.md](files_new_1.md): 1, [files_new_2.md](files_new_2.md): 2), writes the line
       with its `\n`, and calls `flush()` (RL10).
 
    The public function `record_line(fields: dict[str, object]) -> str` of `rank_log.py` makes the line of a record: it adds the timestamp, encodes the record and adds the `\n`. It raises `ValueError` if `fields` has the key `timestamp`, and it does not change `fields`. For a caller of `write()`, this error follows item: 2.5.6. The public function `record_time(record: Mapping[str, object]) -> datetime` returns the time of the key `timestamp` of a record, with the time zone UTC. It raises `ValueError` if the key is missing or if its value does not have this format. Reason for its place: only `rank_log.py` then knows the format of the timestamp.

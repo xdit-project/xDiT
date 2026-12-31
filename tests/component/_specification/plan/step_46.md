@@ -208,7 +208,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
          the file must hold a type that the weights-only unpickler rejects, "for example a `torch.Generator`"
          (su_harness_tests_new_file.md: 24.7;
          [weights-only-env-override.md](../_facts/weights-only-env-override.md)). The set of the permitted input
-         types contains `torch.Generator` ([files_new.md](../files_new.md): 3.3), so the capture can write such a file.
+         types contains `torch.Generator` ([files_new_3.md](../files_new_3.md): 3.3), so the capture can write such a file.
       2. **Q48.2.** Does this step test the barrier before `phase=after_run` and the barrier at the end of
          phase=after_run by the order of the timestamps of the records, or does only Step 59 test them? Evidence: the
          test item uses "the deadlines of the configuration made short" (su_harness_tests_new_file.md: 23), which needs the launcher. Without the launcher, a test can only compare
@@ -226,7 +226,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    4. Step 50:
       1. **Q50.1.** Does this step also test, on the GPU, the overlap check and the clones of [requirements_FD.md](../requirements_FD.md): FD30.5 and the CUDA
          random-number state in the inputs file? Evidence: the overlap check runs "for each device", and
-         `UntypedStorage.clone()` "keeps the device" ([instance_a_5_3.md](../instance_a_5_3.md): 5.3.4.2, 5.3.5.2). In GPU mode, the inputs file holds a CUDA state (files_new.md: 3.2.1), and `set_rng_states()` sets it in the replay. No test item names these behaviors as tests that need a GPU.
+         `UntypedStorage.clone()` "keeps the device" ([instance_a_5_3.md](../instance_a_5_3.md): 5.3.4.2, 5.3.5.2). In GPU mode, the inputs file holds a CUDA state (files_new_3.md: 3.2.1), and `set_rng_states()` sets it in the replay. No test item names these behaviors as tests that need a GPU.
    5. Step 51:
       1. **Q51.1.** For each candidate of [step_51.md](step_51.md): 6.2 that is known when this gate runs: does version 1 change
          xDiT, or does it accept a limitation? Evidence: HL90 permits a change "only where a few first tested

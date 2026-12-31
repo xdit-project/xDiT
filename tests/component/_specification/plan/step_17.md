@@ -21,10 +21,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          `data_file_name()` of [requirements_appendix_a.md](../requirements_appendix_a.md) rejects each other
          value). There are three, each for one data file: the inputs file, the outputs file of the capture, and in
          B the outputs file of the replay of the inputs of A. The third differs from the second and is not longer
-         than the second, in bytes ([files_new.md](../files_new.md): 3.1.2;
+         than the second, in bytes ([files_new_3.md](../files_new_3.md): 3.1.2;
          [instance_a_7_2.md](../instance_a_7_2.md): 7.2.1). `data_files.py` holds them
          ([instance_a_2_3.md](../instance_a_2_3.md): 2.3).
-      3. Candidate owning file (candidate; the user decides): files_new.md or [instance_a_5_3.md](../instance_a_5_3.md): 5.3.1, [instance_a_5_4.md](../instance_a_5_4.md): 5.4.2.
+      3. Candidate owning file (candidate; the user decides): [files_new.md](../files_new.md) or [instance_a_5_3.md](../instance_a_5_3.md): 5.3.1, [instance_a_5_4.md](../instance_a_5_4.md): 5.4.2.
       4. Used by: Step 19 (the constants), Steps 25 and 27 (the basenames), Step 84 (the user documentation of
          TD75.4).
       5. User decisions: none.
@@ -86,7 +86,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          (instance_a_5_3.md: 5.3.5.3); the rejection of a cyclic container and of a dataclass field that is not initialized (instance_a_5_3.md: 5.3.2.2); the memo keyed by `id()` and the names in the syntax of TM40 (instance_a_5_3.md: 5.3.7).
       3. Candidate owning file (candidate; the user decides): the file of E17.1.
       4. Used by: Steps 18, 39 and 44.
-      5. User decisions: the closed set of the containers (files_new.md: 3.4).
+      5. User decisions: the closed set of the containers (files_new_3.md: 3.4).
    5. **E17.5: Rebuild of a non-mapping dataclass.**
       1. Undefined:
          1. The result for a dataclass with a field of `field(init=False)`. The walk reads each field of
@@ -229,10 +229,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 
    | Entity | Defined in (file, section) |
    |---|---|
-   | E17.1 Content identifiers | files_new.md: 3.1 |
-   | E17.2 Payload of the data files | files_new.md: 3.2, and instance_a_7_4.md: 7.4.3.1 for the checks of the reads |
-   | E17.3 Permitted leaf types of the inputs | files_new.md: 3.3 |
-   | E17.4 Matching of the input containers | files_new.md: 3.4 |
+   | E17.1 Content identifiers | files_new_3.md: 3.1 |
+   | E17.2 Payload of the data files | files_new_3.md: 3.2, and instance_a_7_4.md: 7.4.3.1 for the checks of the reads |
+   | E17.3 Permitted leaf types of the inputs | files_new_3.md: 3.3 |
+   | E17.4 Matching of the input containers | files_new_3.md: 3.4 |
    | E17.5 Rebuild of a non-mapping dataclass | instance_a_5_3.md: 5.3.5.3.5 |
    | E17.6 Walk and rebuild of the input structure: module, functions and first step | instance_a_2_3.md: 2.3, instance_a_5_3.md: 5.3.5.3, 5.3.7, and [step_18.md](step_18.md): 6.7 for the first step |
    | E17.7 "Valid size" of the CPU random-number state | instance_a_7_4.md: 7.4.3.1 (the read does not check the size) |

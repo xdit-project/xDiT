@@ -11,7 +11,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_data_files_save.py` (suggested; [harness_tests.md](../harness_tests.md): 2.1.1).
 4. **Authoritative references.**
    1. Requirements: [requirements_TD.md](../requirements_TD.md): TD75.4, [requirements_RL.md](../requirements_RL.md): RL60.2, RL60.4, FD30.1-FD30.3, FD30.5.
-   2. Up-to-date specification: [files_new.md](../files_new.md): 3.1-3.2, [instance_a_5_3.md](../instance_a_5_3.md): 5.3, [instance_a_5_4.md](../instance_a_5_4.md): 5.4, [instance_a_5_5.md](../instance_a_5_5.md): 5.5.2.
+   2. Up-to-date specification: [files_new_3.md](../files_new_3.md): 3.1-3.2, [instance_a_5_3.md](../instance_a_5_3.md): 5.3, [instance_a_5_4.md](../instance_a_5_4.md): 5.4, [instance_a_5_5.md](../instance_a_5_5.md): 5.5.2.
    3. Facts: [save-nondivisible-storage.md](../_facts/save-nondivisible-storage.md),
       [dtypes-save-and-byte-view.md](../_facts/dtypes-save-and-byte-view.md),
       [save-compare-type-pitfalls.md](../_facts/save-compare-type-pitfalls.md),
@@ -22,14 +22,14 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       Steps 31, 41 and 44 stays.
 6. **Scope and key invariants.**
    1. The three content identifiers, as constants of `data_files.py`: `INPUTS_CONTENT_ID = "inputs.pt"`, `OUTPUTS_CONTENT_ID = "outputs.pt"` and `REPLAY_CONTENT_ID = "replay.pt"`
-      (files_new.md: 3.1, instance_a_2_3.md: 2.3).
+      (files_new_3.md: 3.1, instance_a_2_3.md: 2.3).
    2. `save_inputs(path, args, kwargs, rng_states) -> list[str]` (instance_a_5_3.md: 5.3):
       1. Checks before the save, each with `UnsupportedData`: `input_tensors()` of Step 18 (types, cycles, dataclass
          fields, `is_supported_tensor()`, dtypes); the neg bit of each input tensor (`t.is_neg()`, instance_a_5_3.md: 5.3.2.4); and the storage divisibility (`t.untyped_storage().nbytes() % t.element_size() != 0`) for the
          dtypes `torch.float16`, `torch.bfloat16`, `torch.float32`, `torch.float64`, `torch.int16`,
          `torch.int32`, `torch.int64`, `torch.complex64` and `torch.complex128` (instance_a_5_3.md: 5.3.2.5).
       2. The file holds a `dict` with the keys `args`, `kwargs`, `rng_states` and `data_ptrs`. `data_ptrs` has the data pointer of each distinct input tensor object of the run, under
-         the name that `input_tensors()` gives it (files_new.md: 3.2.1, instance_a_5_3.md: 5.3.1, 5.3.6).
+         the name that `input_tensors()` gives it (files_new_3.md: 3.2.1, instance_a_5_3.md: 5.3.1, 5.3.6).
       3. One `torch.save()` call writes the file, so that the storage sharing among the inputs stays (FD30.1;
          instance_a_5_3.md: 5.3.1.1).
    3. `save_outputs(path, result)` (instance_a_5_4.md: 5.4):
@@ -41,7 +41,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          the tensor on the CPU when its storage is oversized (`storage.nbytes() > t.numel() * t.element_size()`),
          when the storage size is not divisible (`storage.nbytes() % t.element_size() != 0`), or when its storage
          has the same `data_ptr()` as the storage of another output tensor of another dtype (instance_a_5_4.md: 5.4.2; FD30.2).
-      3. One `torch.save()` call writes the flat `dict` from the output names to the leaves (files_new.md: 3.2.2).
+      3. One `torch.save()` call writes the flat `dict` from the output names to the leaves (files_new_3.md: 3.2.2).
    4. Write rule of both functions (instance_a_5_3.md: 5.3.8, instance_a_5_4.md: 5.4.2): the file is opened
       with the mode `"xb"`, and the file object goes to `torch.save()`. If the write raises after `open()`
       succeeded, the function unlinks `path`, ignores an `OSError` of the unlink, and lets the exception of the
@@ -85,7 +85,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest cpu/test_data_files_save.py`, started in `xDiT/tests/component/harness/harness_tests/` (harness_tests.md: 3.3.1).
    2. Checklist:
-      1. the content identifiers and the payloads are those of files_new.md: 3.1-3.2;
+      1. the content identifiers and the payloads are those of files_new_3.md: 3.1-3.2;
       2. the inputs of the caller are unchanged;
       3. one `torch.save()` call for each file;
       4. the checks of the outputs run before the open;

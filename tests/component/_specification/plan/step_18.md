@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    2. `xDiT/tests/component/harness/harness_tests/cpu/test_data_files_walks.py` (suggested; [harness_tests.md](../harness_tests.md): 2.1.1).
 4. **Authoritative references.**
    1. Requirements: TM10, TM40, [requirements_RL.md](../requirements_RL.md): RL60, FD30.1, FD30.3, [requirements_HL.md](../requirements_HL.md): HL100.
-   2. Up-to-date specification: [test_definition_5_2.md](../test_definition_5_2.md): 5.2; [files_new.md](../files_new.md): 3.3-3.4;
+   2. Up-to-date specification: [test_definition_5_2.md](../test_definition_5_2.md): 5.2; [files_new_3.md](../files_new_3.md): 3.3-3.4;
       instance_a_2_3.md: 2.3, [instance_a_5_3.md](../instance_a_5_3.md): 5.3.2-5.3.3, 5.3.5.3, 5.3.7, [instance_a_5_4.md](../instance_a_5_4.md): 5.4.1, [instance_a_5_5.md](../instance_a_5_5.md): 5.5.1, [instance_a_7_7.md](../instance_a_7_7.md): 7.7.1.
    3. [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.4.
    4. Facts: [non-strided-tensors-compare.md](../_facts/non-strided-tensors-compare.md),
@@ -58,12 +58,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
          the output path of the mapping and the key (instance_a_5_4.md: 5.4.1). The exception has no other members: `compare_outputs()` returns the reason as
          its difference (instance_a_7_7.md: 7.7.1).
    5. Walk over the inputs: `input_tensors(args, kwargs) -> dict[str, torch.Tensor]` (FD30.3; instance_a_5_3.md: 5.3.7):
-      1. One walk over `args` and `kwargs` checks each value against the permitted leaf types (files_new.md: 3.3) and the
-         permitted containers (files_new.md: 3.4), in the order of files_new.md: 3.4.4.
+      1. One walk over `args` and `kwargs` checks each value against the permitted leaf types (files_new_3.md: 3.3) and the
+         permitted containers (files_new_3.md: 3.4), in the order of files_new_3.md: 3.4.4.
       2. Each tensor must satisfy `is_supported_tensor()` (instance_a_5_4.md: 5.4.1) and have a dtype of item: 6.3.
       3. In a dataclass instance, it visits the fields and then the other attributes of the instance dictionary
          (instance_a_5_3.md: 5.3.7.2).
-      4. The walk rejects the values of files_new.md: 3.4.5, for example a mapping key that is not a `str` and a cyclic container, and a dataclass field whose read raises `AttributeError` (instance_a_5_3.md: 5.3.2.2). Each rejection raises `UnsupportedData` with a reason that names
+      4. The walk rejects the values of files_new_3.md: 3.4.5, for example a mapping key that is not a `str` and a cyclic container, and a dataclass field whose read raises `AttributeError` (instance_a_5_3.md: 5.3.2.2). Each rejection raises `UnsupportedData` with a reason that names
          the input (instance_a_5_5.md: 5.5.1).
       5. The result has each distinct tensor object once, under the name of its first place, in the order of the walk. A memo keyed by `id()` finds an object that the inputs contain several times
          (FD30.1).
@@ -100,16 +100,16 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       is rejected (su_harness_tests_new_file.md: 21.4): an `nn.Module`, a tensor
       subclass other than `torch.nn.Parameter`, a sparse tensor, a nested tensor, a tensor on the device `meta`,
       and a `set`; a cyclic container; a dataclass field that is not
-      initialized; a mapping key that is not a `str`; at the limits of the rules of files_new.md: 3.3-3.4, a user-defined subclass of `dict`, a `torch.Size`, a `BaseOutput`, an empty `set`, an empty `frozenset`, a member of a plain `enum.Enum` and a NumPy array are rejected, and an `OrderedDict`, a `defaultdict`, a named tuple, a dataclass instance that is not a mapping and a member of an `enum.IntEnum` pass. Each
-      leaf type of files_new.md: 3.3 passes, also a `numpy.float64`, a `torch.Generator` and a PIL image; a tensor object at two places is one entry of the result, with the name of the first place; a tensor in an attribute of a dataclass instance that is not a field is in the result; the names of the examples of
+      initialized; a mapping key that is not a `str`; at the limits of the rules of files_new_3.md: 3.3-3.4, a user-defined subclass of `dict`, a `torch.Size`, a `BaseOutput`, an empty `set`, an empty `frozenset`, a member of a plain `enum.Enum` and a NumPy array are rejected, and an `OrderedDict`, a `defaultdict`, a named tuple, a dataclass instance that is not a mapping and a member of an `enum.IntEnum` pass. Each
+      leaf type of files_new_3.md: 3.3 passes, also a `numpy.float64`, a `torch.Generator` and a PIL image; a tensor object at two places is one entry of the result, with the name of the first place; a tensor in an attribute of a dataclass instance that is not a field is in the result; the names of the examples of
       item: 6.5.6.
-   4. Rebuild: each container kind of files_new.md: 3.4 gives a container of the same type (a
+   4. Rebuild: each container kind of files_new_3.md: 3.4 gives a container of the same type (a
       named tuple, a `defaultdict` with its `default_factory`, and dataclasses: a plain one, a frozen one, one with `slots=True`, one with a `field(init=False)`, and one with an attribute that is not a field); `__post_init__()` does not run;
       a tensor object at two places is one object of the result, and `replace` gets it once; a container at two places is one container of the result; the arguments and each container in them are unchanged; a tensor for which `replace` returns its argument, and each leaf that is not a tensor, is the same object.
 9. **Verification command and reviewer checklist.**
    1. Command: `python -m pytest cpu/test_data_files_walks.py`, started in `xDiT/tests/component/harness/harness_tests/` (harness_tests.md: 3.3.1).
    2. Checklist:
-      1. the leaf types and the container matching are those of files_new.md: 3.3-3.4;
+      1. the leaf types and the container matching are those of files_new_3.md: 3.3-3.4;
       2. the walk over the outputs is structural (item: 6.4.4), with the mapping check before the dataclass check;
       3. the walk over the inputs applies `is_supported_tensor()`;
       4. the three functions have the names and the signatures of instance_a_5_3.md: 5.3.5.3, 5.3.7 and instance_a_5_4.md: 5.4.1;

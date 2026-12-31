@@ -168,7 +168,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             an instance B that did not start (TD115), and for a configuration directory that holds rank logs but no
             log of rank 0;
          3. what the session fixture does when the read of the rank logs of one configuration raises (`OSError` or
-            `ValueError`, [files_new.md](../files_new.md): 4.1.2, 5.4.2): an error for all cases of the session, or only for the cases of
+            `ValueError`, [files_new_4.md](../files_new_4.md): 4.1.2, [files_new_5.md](../files_new_5.md): 5.4.2): an error for all cases of the session, or only for the cases of
             this configuration.
       2. Fixed by the sources:
          1. Without `--xdit_allow_rerun`, the session is always a fresh run (PI40, PI60.2.1).
@@ -179,7 +179,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          3. One mode applies to the whole session (PI60.2; [index.md](../index.md): 3.6.1).
          4. For the pytest part, N of an instance is the `world_size` value in the log of rank 0 (HL120).
          5. One reader of the rank logs serves the launcher, the pytest part and `InstanceB`
-            (files_new.md: 4). E36.3 gives its rule for a file that does not
+            (files_new_4.md: 4). E36.3 gives its rule for a file that does not
             exist, and E36.5 gives the rule for N.
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
       4. Used by: Steps 74, 78.
@@ -241,7 +241,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             (su_pytest_integration.md: 2; su_prototype_changes.md: 2;
             [pytest_integration.md](../pytest_integration.md) sections 3.4-3.6;
             [prototype_changes.md](../prototype_changes.md) section 2.8).
-      3. Candidate owning file: files_new.md (candidate; the user decides).
+      3. Candidate owning file: [files_new.md](../files_new.md) (candidate; the user decides).
       4. Used by: Steps 74, 76. Q74.2 and Q76.2 (Step 73) build on this entity.
       5. User decisions: none.
    10. **E62.10: the fixture that raises the error of PM10.1, and B after a failed launcher of A.**

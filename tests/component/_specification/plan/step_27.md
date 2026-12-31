@@ -18,7 +18,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
    1. Requirements: [requirements_IA.md](../requirements_IA.md): IA20, IA40, IA50, IA80, [requirements_IB.md](../requirements_IB.md): IB35, IB50, RL65, RL90, RL100, RL120,
       [requirements_FD.md](../requirements_FD.md): FD30.4, FD30.6, [requirements_HL.md](../requirements_HL.md): HL140, [requirements_HLS.md](../requirements_HLS.md): HLS17.5-HLS17.15, HLS17.27.
    2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4, [instance_a_2_7.md](../instance_a_2_7.md): 2.7.2, [instance_a_2_8.md](../instance_a_2_8.md): 2.8.3, [instance_a_5_8.md](../instance_a_5_8.md): 5.8, [instance_a_7_1.md](../instance_a_7_1.md): 7.1, [instance_a_7_2.md](../instance_a_7_2.md): 7.2, [instance_a_7_3.md](../instance_a_7_3.md): 7.3, [instance_a_7_4.md](../instance_a_7_4.md): 7.4, [instance_a_7_5.md](../instance_a_7_5.md): 7.5, [instance_a_7_6.md](../instance_a_7_6.md): 7.6, [instance_a_10.md](../instance_a_10.md): 10;
-      [component_paths_5.md](../component_paths_5.md): 5.7; [files_new.md](../files_new.md): 2-3; the locations of E23.4 and E23.5 in the table of Step
+      [component_paths_5.md](../component_paths_5.md): 5.7; [files_new_2.md](../files_new_2.md): 2, [files_new_3.md](../files_new_3.md): 3; the locations of E23.4 and E23.5 in the table of Step
       23; the location of E13.4 (`warnings=`).
    3. Handover notes: [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.6, 24.2-24.4, 24.6-24.9.
    4. Facts: [stored-exception-keeps-locals.md](../_facts/stored-exception-keeps-locals.md);
@@ -46,7 +46,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_1_instance_a.md](stage
       RL100, not steps of this plan.
       1. RL100.1. A fidelity check writes `status=PRE_FIDELITY case=<case_id> call=<call_id>`. A replay of the
          inputs of A writes `status=PRE_REPLAY case=<case_id> call=<call_id> file=<basename>`, where `<basename>` is
-         `data_file_name(instance, rank, call_id, content_id)` with the content identifier `replay.pt` (files_new.md: 3.1). The rank does not check the length of this basename (instance_a_7_2.md: 7.2.1).
+         `data_file_name(instance, rank, call_id, content_id)` with the content identifier `replay.pt` (files_new_3.md: 3.1). The rank does not check the length of this basename (instance_a_7_2.md: 7.2.1).
       2. RL100.2, the read. A fidelity check calls `read_inputs()` and `read_outputs()` on `config_dir` joined
          with `data_file_name(instance, rank, call_id, content_id)`, with the content identifiers `inputs.pt`
          and `outputs.pt`. A replay of the inputs of A calls `read_inputs()` on `config_dir` joined with

@@ -17,7 +17,7 @@ See [instance_a.md](instance_a.md)
    repeats the check of `reference` (item: 2.2.4). Its fields are keyword-only, because a positional call that swaps two of the lists of `str` would pass each check. `reference` has
    the default `None`.
 2. **Transport.** The rank input is one JSON object encoded with strict JSON (`allow_nan=False`, [requirements_HL.md](requirements_HL.md): HL160, no float-string
-   decoding), in one command-line argument. The encoder, the decoder and `ensure_ascii` are those of [files_new.md](files_new.md): 1.
+   decoding), in one command-line argument. The encoder, the decoder and `ensure_ascii` are those of [files_new_1.md](files_new_1.md): 1.
    `to_json()` uses the default separators of `json.dumps()` and writes the keys in the order of the table of item: 2.2.3. A
    reader does not depend on this order. Because `torchrun` runs
    `string.Template.safe_substitute(local_rank=str(local_rank))`
@@ -47,9 +47,9 @@ See [instance_a.md](instance_a.md)
    present if and only if `instance == "B"` and a `dict`), `instance in ("A", "B")`, `config_dir` is a non-empty
    absolute path (`os.path.isabs`), `flags`, `expected_flags`, `expected_fields` and `cases` are `list` objects whose
    elements are all `str`, and `cases` is non-empty with no empty strings and no duplicates. Each of these checks raises `ValueError` if it fails,
-   also for a value of a wrong type, and so does the decoder (files_new.md: 1.5). Thus `main()` catches one exception type of
+   also for a value of a wrong type, and so does the decoder (files_new_1.md: 1.5). Thus `main()` catches one exception type of
    `from_json()`. The message names the field or the key and the rule. `to_json()` also raises the exceptions of the encoder
-   (files_new.md: 1.4). `main()` also checks that
+   (files_new_1.md: 1.4). `main()` also checks that
    `len(sys.argv) == 2`, that `LOCAL_RANK` matches `0|[1-9][0-9]*` and `LOCAL_WORLD_SIZE` matches `[1-9][0-9]*`
    (canonical ASCII decimal integers), and that `W >= 1` and `0 <= rank < W` (HL120, RL10, RL30). An error in any of
    these checks is a defect of the harness: `main()` prints the reason to stderr and returns `1` ([instance_a_2_7.md](instance_a_2_7.md): 2.7) before

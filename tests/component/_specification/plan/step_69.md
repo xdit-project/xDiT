@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
 4. **Authoritative references.**
    1. Requirements: HL150, TM10, TM20, TM30, TM35, TM40, TM50, [requirements_PM.md](../requirements_PM.md): PM40.5,
       PM40.6, PM50, PM60.
-   2. Up-to-date specification: [test_definition_5_1.md](../test_definition_5_1.md): 5.1 and [test_definition_5_2.md](../test_definition_5_2.md): 5.2; [files_new.md](../files_new.md): 3.2.2;
+   2. Up-to-date specification: [test_definition_5_1.md](../test_definition_5_1.md): 5.1 and [test_definition_5_2.md](../test_definition_5_2.md): 5.2; [files_new_3.md](../files_new_3.md): 3.2.2;
       [instance_a_5_4.md](../instance_a_5_4.md): 5.4.1, [instance_a_7_4.md](../instance_a_7_4.md): 7.4.2, [instance_a_9.md](../instance_a_9.md): 9.
    3. Facts: [save-compare-type-pitfalls.md](../_facts/save-compare-type-pitfalls.md).
    4. Handover notes: [su_checks.md](../../su_checks.md): 6, 9-12.

@@ -9,7 +9,7 @@ See [test_definition.md](test_definition.md)
 ### 5.2 Output names
 
 1. An output name is a path relative to the return value of the component ([requirements_TM.md](requirements_TM.md): TM40). The walk that gives the names also
-   gives the leaves that the data files keep ([requirements_FD.md](requirements_FD.md): FD30, [files_new.md](files_new.md): 3.2.2).
+   gives the leaves that the data files keep ([requirements_FD.md](requirements_FD.md): FD30, [files_new_3.md](files_new_3.md): 3.2.2).
 2. The walk checks each value in this order. The checks of item: 5.2.2.1-5.2.2.3 use `isinstance()`, except the check of a NumPy array (item: 5.2.2.1.2), so a subclass gets the names of its base
    type:
    1. A leaf: a tensor, a NumPy array, a PIL image (`PIL.Image.Image`), a `float`, an `int`, a `bool`, a `str` or `None` (TM10). A return value that is a leaf has the

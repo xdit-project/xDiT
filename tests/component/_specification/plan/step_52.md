@@ -30,7 +30,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          6. Not asked here: the value of `ensure_ascii` for the text of the input, and if the decode rejects the
             literals `NaN`, `Infinity` and `-Infinity` and an object that has one key two times. E13.3.1.3
             and E13.5 (Step 13) hold these questions, and the launcher input follows their locations.
-         7. Whether the launcher input uses the encoder of [files_new.md](../files_new.md): 1.4. The merged
+         7. Whether the launcher input uses the encoder of [files_new_1.md](../files_new_1.md): 1.4. The merged
             xDiT settings hold only values of the exact built-in types ([test_definition_3_1.md](../test_definition_3_1.md): 3.1.4.7), which this encoder
             accepts.
       2. Fixed by the sources:
@@ -152,7 +152,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
          6. The values of the nonzero exit codes.
          7. The test for "rank logs of the instance" before torchrun starts: a conflict inside the requirements.
             The docstring of `parse_rank_log_name()` in
-            [requirements_appendix_a.md:211](../requirements_appendix_a.md#L211-L211) says "Also the launcher's
+            [requirements_appendix_a.md](../requirements_appendix_a.md): A says "Also the launcher's
             filter for rank logs (RL10)". RL10 gives the pattern `<instance_id>_rank_*.jsonl`, and so do
             [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1 and su_processes.md: 11.3, user decision. The function rejects names that the pattern matches, for example
             `A_rank_01.jsonl` and `A_rank_x.jsonl`. Which text changes? Step 55 uses the pattern.
@@ -173,7 +173,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    6. **E52.6: the polling interval.**
       1. Undefined:
          1. The time between two reads of the rank logs. The launcher detects a missed deadline at most one interval
-            late, plus the time that it needs to read and to process all rank logs (files_new.md: 4.1.3).
+            late, plus the time that it needs to read and to process all rank logs ([files_new_4.md](../files_new_4.md): 4.1.3).
          2. Where the value lives: a constant of the launcher, or a field of the launcher input (E52.1).
          3. How the tests of the harness get a short value: the hang scenarios of Steps 58 and 59, and those of
             Step 79 through pytest. Each test of a missed deadline waits up to one interval and the time of one read of all rank logs.

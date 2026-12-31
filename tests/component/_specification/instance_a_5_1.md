@@ -22,7 +22,7 @@ See [instance_a_5.md](instance_a_5.md)
 3. **Interception records** (CP85.6). For each record of `tracker.interception_records()`, in its order, the rank
    writes `call_rule=<rule> mechanism=<mechanism> element=<element> cases=<list of case identifiers>`, without `case=`
    (component_paths_5.md: 5.6). The rank with `LOCAL_RANK` 0 also prints each record to stdout
-   (component_paths_5.md: 5.6.2), as one line in this notation with the case identifiers as a JSON array, which `encode_json()` makes ([files_new.md](files_new.md): 1.2). Example:
+   (component_paths_5.md: 5.6.2), as one line in this notation with the case identifiers as a JSON array, which `encode_json()` makes ([files_new_1.md](files_new_1.md): 1.2). Example:
    `call_rule=object mechanism=hooks element=pipe.transformer cases=["pipe.transformer", "pipe.transformer.blocks[0]"]`.
 4. **Pipeline run** ([requirements_IA.md](requirements_IA.md): IA30). The rank calls `runner.run(input_args)` once, inside `with points.model_execution_context():`
    (instance_a_2_4.md: 2.4) and `with tracker.counting():`, with the `input_args` of phase=loading ([instance_a_4.md](instance_a_4.md): 4.2).

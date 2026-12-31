@@ -21,7 +21,7 @@ The facts hold for one run of the rank program of the harness for B, without the
    | longest replay of the inputs of A: `pipe:1.transformer:2` | 19 s | 240 s |
    | longest time between two records | 39 s | 600 s |
 
-   1. Most fidelity checks and replays of a transformer call take 7-8 s. Single ones take 17-20 s, on all ranks at the same time. The cause is unknown. The barriers make all ranks wait for the slowest one, so the rank logs do not show which rank was slow.
+   1. Most fidelity checks and replays of a transformer call take 7-8 s. Single ones take 17-20 s, on all ranks at the same time. The probable cause is an eviction of the GPU queues by the driver ([kfd-eviction-slow-calls.md](kfd-eviction-slow-calls.md)), but this run did not record evictions. The barriers make all ranks wait for the slowest one, so the rank logs do not show which rank was slow.
    2. The job took 304 s, with the start of the driver.
 4. **Data size.** The 80 replay files have 14.1 GB, 1.8 GB for each rank. The replay file of `decode` has 893 MB. The files of A have 35.5 GB. The size of the deleted files of B was not measured. An estimate from the files of A with twice the bytes for each element is about 8 GB for each rank, thus about 63 GB for 8 ranks at the same time.
 5. **Outputs.** All outputs of the replays are `float32`, finite and not constant. The replays of the two transformers and of `decode` have the same bytes on all ranks. Those of `blocks[0]` differ, because each rank has its own chunk of the sequence. Against the `bfloat16` outputs of A, the relative L2 deviation is at most 0.0102 and the cosine similarity at least 0.999948, in the range of [wan22-spike-b-results.md](wan22-spike-b-results.md): fact 4.

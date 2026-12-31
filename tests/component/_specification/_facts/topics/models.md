@@ -26,7 +26,7 @@ On Wan2.2 I2V with 8 Ulysses ranks, the harness captures and replays all selecte
 1. The rank program of A needs no xDiT change for this configuration.
 2. State that a parent call sets for its blocks can matter when it changes between calls.
 3. The default deadlines of A have a large reserve for this configuration.
-4. One fidelity check can take ten times longer than a similar one, without a known cause.
+4. One fidelity check can take ten times longer than a similar one, probably because of GPU queue evictions.
 5. Four cases at 5 steps need about 36 GB of disk space.
 
 ## wan22-m2-harness-run.md
@@ -35,7 +35,7 @@ On Wan2.2 I2V with 8 Ulysses ranks, the harness runs B in fp32 after A: all fide
 
 1. The rank program of B needs no xDiT change for this configuration.
 2. The default deadlines of B have a large reserve for this configuration.
-3. One call can take more than two times longer than a similar one, without a known cause.
+3. One call can take more than two times longer than a similar one, probably because of GPU queue evictions.
 4. Four cases at 5 steps need about 113 GB of disk space for A and B, partly estimated.
 5. B deletes all its dumped files and keeps its replay files.
 

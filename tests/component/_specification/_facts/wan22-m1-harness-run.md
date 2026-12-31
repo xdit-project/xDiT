@@ -21,7 +21,7 @@ The facts hold for one run of the rank program of the harness, without the launc
    | one call in `phase=run` | at most 6 s (the first transformer call) | 120 s |
    | one fidelity check | at most 1 s, with one exception of 13 s | 120 s |
 
-   1. The exception is the fidelity check of `pipe:1.transformer:3.blocks[0]:1`. It takes 13 s on all ranks at the same time, while the checks of the three other calls of `blocks[0]` take at most 1 s. The cause is unknown. The interval contains the read of the files, two barriers, the call and the comparison, and the barriers make all ranks wait for the slowest one, so the rank logs do not show which rank or which step was slow.
+   1. The exception is the fidelity check of `pipe:1.transformer:3.blocks[0]:1`. It takes 13 s on all ranks at the same time, while the checks of the three other calls of `blocks[0]` take at most 1 s. The probable cause is an eviction of the GPU queues by the driver ([kfd-eviction-slow-calls.md](kfd-eviction-slow-calls.md)), but this run did not record evictions. The interval contains the read of the files, two barriers, the call and the comparison, and the barriers make all ranks wait for the slowest one, so the rank logs do not show which rank or which step was slow.
    2. The complete job took 170 s after the grant of the GPUs.
 5. **Data size.** The 160 data files have 35.5 GB, 4.4 GB for each rank. The inputs file of one `blocks[0]` call has 854 MB, and the outputs file of `decode` has 446 MB.
 

@@ -11,7 +11,8 @@ import pytest
 
 from harness.settings import merge_settings, read_entry
 from harness.testing import instance_runs
-from harness.testing.instance_runs import rank_input_a, run_torchrun, torchrun_options
+from harness.testing.import_probe import probe_imports
+from harness.testing.instance_runs import rank_input_a, rank_input_b, run_torchrun, torchrun_options
 
 
 # The limit of the runs that must end long before it.
@@ -71,8 +72,12 @@ def fake_pty(monkeypatch):
     return install
 
 
+def test_import_loads_no_torch_or_xfuser():
+    assert probe_imports("harness.testing.instance_runs").loaded("torch", "xfuser") == []
+
+
 # ---------------------------------------------------------------------------------------------------------------
-# The rank input of A and the options
+# The rank inputs and the options
 
 
 def test_rank_input_a_of_the_milestone_configuration(tmp_path):
@@ -100,6 +105,42 @@ def test_rank_input_a_of_the_milestone_configuration(tmp_path):
     assert entry["args"]["use_torch_compile"] is True and "--use_torch_compile" not in flags
     assert rank_input.expected_flags == ["--model", entry["model"], "--warmup_calls", "0", "--num_iterations", "1"]
     assert rank_input.expected_fields == ["warmup_calls", "num_iterations", "use_torch_compile"]
+
+
+def test_rank_input_b_of_the_milestone_configuration(tmp_path):
+    cases = ("pipe.transformer", "pipe.vae.decode")
+    entry = read_entry("/app/.ci/benchmark_configs/wan2_2.yaml", "wan2_2.default.gfx950")
+    merged = merge_settings(entry, {"args": {"num_inference_steps": 5}})
+
+    # Each value differs from the defaults of B, and the two backends differ, so that each parameter shows its place.
+    rank_input = rank_input_b(
+        merged,
+        tmp_path,
+        cases,
+        dtype="float16",
+        self_attention_backend="sdpa",
+        cross_attention_backend="sdpa_math",
+    )
+
+    assert (rank_input.instance, rank_input.config_dir) == ("B", str(tmp_path))
+    assert rank_input.cases == list(cases)
+    assert rank_input.reference == {"dtype": "float16"}
+    layers = [
+        ("--warmup_calls", "0"),
+        ("--num_iterations", "1"),
+        ("--attention_backend", "sdpa"),
+        ("--cross_attention_backend", "sdpa_math"),
+        ("--gemm_quantization", "none"),
+    ]
+    assert rank_input.expected_flags == ["--model", entry["model"], *(item for pair in layers for item in pair)]
+    flags = rank_input.flags
+    assert flags[:2] == ["--model", entry["model"]]
+    # The flags of the run arguments of A stay.
+    for flag, value in [*layers, ("--ulysses_degree", "8"), ("--num_inference_steps", "5")]:
+        assert flags.count(flag) == 1
+        assert flags[flags.index(flag) + 1] == value
+    # Settings that the layers set or remove.
+    assert {"attention_backend", "use_torch_compile", "use_fp8_gemms"} <= set(rank_input.expected_fields)
 
 
 def test_torchrun_options_are_for_one_node_and_a_free_port(monkeypatch):

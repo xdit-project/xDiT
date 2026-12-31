@@ -41,7 +41,7 @@ class RecordingObserver:
 
 def call_from(state, component):
     device.set_rng_states(state)
-    return component(torch.ones(2, 3))
+    return component(torch.ones(2, 3, dtype=torch.bfloat16))
 
 
 def rng_report(component):

@@ -18,10 +18,22 @@ logger = logging.getLogger(__name__)
 
 
 class Block(torch.nn.Module):
-    """A block whose output depends only on its input."""
+    """A block with a weight, which returns ``2 * x + 1``. The input must have the dtype of the weight.
+
+    The dtype is ``bfloat16``, so that B with the reference dtype ``float32`` must cast the weight and the inputs of A:
+    one missing cast makes the call raise, and two missing casts give ``bfloat16`` outputs (harness_tests.md: 6.3).
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.linear = torch.nn.Linear(3, 3, dtype=torch.bfloat16)
+        # Fixed values, because each rank process has another random seed.
+        with torch.no_grad():
+            self.linear.weight.copy_(2 * torch.eye(3))
+            self.linear.bias.fill_(1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return 2 * x + 1
+        return self.linear(x)
 
 
 class NoiseBlock(torch.nn.Module):
@@ -87,7 +99,8 @@ class FakeRunner:
 
         Each call of a pipeline gets the output of the previous one, so that the calls have different inputs.
         """
-        latents = torch.ones(2, 3)
+        # The dtype at the time of the run, as in a diffusers pipeline: B casts the weight after the load.
+        latents = torch.ones(2, 3, dtype=self.model.pipe.transformer.blocks[0].linear.weight.dtype)
         for _ in range(2):
             latents = self.model.pipe(latents)
         latents = self.model.second_pipe(latents)

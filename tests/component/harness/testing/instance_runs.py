@@ -15,10 +15,11 @@ from typing import Any
 
 from harness.ci_shared import build_flags
 from harness.rank_input import RankInput
-from harness.settings import instance_settings_a
+from harness.reference_dtype import make_reference
+from harness.settings import InstanceSettings, instance_settings_a, instance_settings_b
 from harness.terminal import run_in_pty
 from harness.testing.rendezvous import free_port
-from harness.torchrun_command import torchrun_grace_period
+from harness.torchrun_command import torchrun_command, torchrun_grace_period
 
 
 # The statuses of `timeout` after the limit: 124 if SIGTERM was enough, and its own death by SIGKILL if it had to send
@@ -32,14 +33,44 @@ def rank_input_a(merged: Mapping[str, Any], config_dir: Path, cases: Sequence[st
     The `args` of `merged` must hold no torchrun option, because the flags of all `args` go to the ranks. `config_dir`
     is absolute.
     """
-    instance = instance_settings_a(merged)
+    return _rank_input("A", instance_settings_a(merged), config_dir, cases, reference=None)
+
+
+def rank_input_b(
+    merged: Mapping[str, Any],
+    config_dir: Path,
+    cases: Sequence[str],
+    *,
+    dtype: str,
+    self_attention_backend: str,
+    cross_attention_backend: str | None,
+) -> RankInput:
+    """Return the rank input of B for the arguments that `rank_input_a()` got, and for the parameters of B.
+
+    `dtype` is one of `REFERENCE_DTYPES`. `instance_settings_b()` describes the backends. The parameters have no
+    defaults, because the defaults belong to the configuration call (harness_tests.md: 7.1.4).
+    """
+    instance_settings = instance_settings_b(
+        merged, self_attention_backend=self_attention_backend, cross_attention_backend=cross_attention_backend
+    )
+    return _rank_input("B", instance_settings, config_dir, cases, reference=make_reference(dtype))
+
+
+def _rank_input(
+    instance: str,
+    instance_settings: InstanceSettings,
+    config_dir: Path,
+    cases: Sequence[str],
+    reference: dict[str, object] | None,
+) -> RankInput:
     return RankInput(
-        instance="A",
+        instance=instance,
         config_dir=str(config_dir),
-        flags=build_flags(instance.settings["model"], instance.settings["args"]),
-        expected_flags=instance.expected_flags,
-        expected_fields=instance.expected_fields,
+        flags=build_flags(instance_settings.settings["model"], instance_settings.settings["args"]),
+        expected_flags=instance_settings.expected_flags,
+        expected_fields=instance_settings.expected_fields,
         cases=list(cases),
+        reference=reference,
     )
 
 
@@ -52,6 +83,15 @@ def torchrun_options(nproc_per_node: int) -> dict[str, str]:
         "--master_addr": "localhost",
         "--master_port": str(free_port()),
     }
+
+
+def run_instance(rank_input: RankInput, nproc_per_node: int, time_limit: float) -> int:
+    """Run the ranks of one instance on this node, and return the exit code of torchrun.
+
+    B needs a complete run of A with the same `config_dir`, cases and `nproc_per_node`. The caller makes both calls, so
+    that it can change files of A between them. For `time_limit` and the exceptions, see `run_torchrun()`.
+    """
+    return run_torchrun(torchrun_command(torchrun_options(nproc_per_node), rank_input), time_limit)
 
 
 def run_torchrun(command: Sequence[str], time_limit: float) -> int:

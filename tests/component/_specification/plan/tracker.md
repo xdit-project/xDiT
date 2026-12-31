@@ -60,7 +60,7 @@ names the gate steps that hold the shared entities and the single-step questions
 | [37](step_37.md) | code | Rank-log reader, record model and append helper | 01, 02, 13, 14, 15, 36 | 01, 13, 36 | done |
 | [38](step_38.md) | code | `InstanceB` RL80 and RL120 hooks | 01, 02, 07, 34, 36, 37 | 01, 36 | done |
 | [39](step_39.md) | code | `InstanceB.cast_inputs_of_a()` | 01, 17, 18, 32, 34, 35, 36 | 01, 17, 32, 36 | done |
-| [40](step_40.md) | test | Test: A, then B, on the fake runner | 01, 17, 22, 23, 28, 29, 30, 32, 33, 34, 35, 36, 37, 38, 39 | 01, 17, 23, 32, 36 | pending |
+| [40](step_40.md) | test | Test: A, then B, on the fake runner | 01, 17, 22, 23, 28, 29, 30, 32, 33, 34, 35, 36, 37, 38, 39 | 01, 17, 23, 32, 36 | done |
 | [41](step_41.md) | milestone | Milestone M2: B on Wan2.2 | 01, 04, 31, 32, 36, 40 | 01, 32, 36 | pending |
 
 ## Stage 3: hardening of the rank program ([stage_3_rank_hardening.md](stage_3_rank_hardening.md))

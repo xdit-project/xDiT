@@ -1,7 +1,6 @@
 """Tests of the mantissa rule and of the weight cast of B (instance_b_new.md: 4-5)."""
 
 import types
-import weakref
 
 import pytest
 import torch
@@ -80,7 +79,7 @@ class Weights(torch.nn.Module):
         super().__init__()
         for dtype in dtypes:
             name = str(dtype).removeprefix("torch.")
-            values = torch.tensor([0.1, 1.7, -3.3], dtype=FP64) * 10
+            values = torch.tensor([0.1, 1.7, -3.3], dtype=FP64)
             self.register_parameter(f"p_{name}", torch.nn.Parameter(values.to(dtype), requires_grad=False))
             self.register_buffer(f"b_{name}", (values + 1).to(dtype))
 
@@ -254,7 +253,7 @@ def test_classes_functions_methods_and_python_modules_are_not_entered():
     assert [tensor.dtype for tensor in outside] == [BF16] * 4
 
 
-def test_overridden_methods_of_containers_are_not_called():
+def test_overridden_methods_of_a_dict_are_not_called():
     # As the lazy mappings of transformers, whose items() imports the modules of all models.
     class LazyDict(dict):
         def items(self):
@@ -371,6 +370,7 @@ def make_split_linear(mesh, requires_grad=True):
     return split, plain
 
 
+@pytest.mark.gloo
 @pytest.mark.parametrize("requires_grad", [True, False])
 def test_split_weight_is_cast_in_place(mesh, requires_grad):
     split, plain = make_split_linear(mesh, requires_grad)
@@ -396,14 +396,25 @@ def test_split_weight_is_cast_in_place(mesh, requires_grad):
     torch.testing.assert_close(output, expected)
 
 
-def test_split_weight_that_cannot_be_swapped_is_an_error_with_its_path(mesh):
+@pytest.mark.gloo
+def test_failed_swap_of_a_split_weight_names_the_path_and_the_dtype_of_the_weight(mesh, monkeypatch):
     split, _ = make_split_linear(mesh)
-    reference = weakref.ref(split.weight)
+    swap_tensors = torch.utils.swap_tensors
+    error = ValueError("this tensor has no swap")
+
+    # Only for the weight: the layer also has a split bias, whose swap must succeed.
+    def failing_swap_tensors(tensor, copy):
+        if tensor is split.weight:
+            raise error
+        swap_tensors(tensor, copy)
+
+    monkeypatch.setattr(torch.utils, "swap_tensors", failing_swap_tensors)
 
     with pytest.raises(RuntimeError) as caught:
         cast_model(make_model(text_encoder=split))
 
-    assert reference() is split.weight
     message = str(caught.value)
     assert "runner.model.text_encoder._parameters['weight']" in message
     assert "torch.bfloat16" in message
+    assert "ValueError: this tensor has no swap" in message
+    assert caught.value.__cause__ is error

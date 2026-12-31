@@ -71,7 +71,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       10. a split weight: the test starts a `gloo` process group of one process on the CPU and splits a `torch.nn.Linear` with bf16 weights with
          `parallelize_module()` and `ColwiseParallel`. After the call, the weight is the same object, an attribute that the test set on it is still
          there, its dtype, the dtype of its local tensor and the values of its local tensor are those of the cast, and a
-         forward with an fp32 input gives the result of the same layer without the split, in fp32. For a new split weight with bf16 data to which a weak reference exists before its first cast, the call raises the exception of item: 8.2.9.
+         forward with an fp32 input gives the result of the same layer without the split, in fp32. If `torch.utils.swap_tensors()` raises for a split weight, the call raises the exception of item: 8.2.9. The test makes the function raise, so that it does not depend on a restriction of torch.
    3. The property that the answer to Q35.1 defines (object identity of the parameters, of the buffers, of the other tensors and of the modules after
       the cast).
 9. **Verification command and reviewer checklist.**

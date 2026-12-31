@@ -22,7 +22,7 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
 3. The same file name can be in `cpu/` and in `gpu/`. The import mode `importlib` (item: 3.1) gives each test module
    the module name of its path, for example `harness_tests.cpu.test_x` and `harness_tests.gpu.test_x`
    ([_facts/pytest-package-local-session.md](_facts/pytest-package-local-session.md): fact 4).
-4. The tests that start ranks over Gloo have the marker `gloo` (item: 3.1).
+4. The tests that need the Gloo backend have the marker `gloo` (item: 3.1): the tests that start ranks over Gloo, and the tests that start a Gloo process group in the pytest process.
 5. **Helpers.** The helpers of the tests are in the subpackage `harness/testing/`.
    1. `harness/testing/__init__.py` is empty. Reason: the import of one helper module does not import the other
       helper modules, so a light helper does not load torch through another helper.
@@ -45,7 +45,7 @@ The tests of the harness are independent of the component tests `xDiT/tests/comp
    addopts = --import-mode=importlib
    strict_markers = true
    markers =
-       gloo: spawns multiple ranks over Gloo on CPU; no accelerator required
+       gloo: needs the Gloo backend of torch.distributed on CPU, in a rank or in the pytest process; no accelerator required
    ```
 
    1. Each run whose command-line paths are all in `harness/` uses this file and the root directory `harness/`. It
@@ -147,7 +147,7 @@ The default process group of the ranks needs a master address and a master port 
 1. **Components.** The runner model object `model` has two pipelines, `pipe` and `second_pipe`. Both hold the same `transformer` object. `transformer` has the module list `blocks`, and it calls its blocks one after the other. The first block has a `torch.nn.Linear(3, 3)` with the dtype `bfloat16`, whose weight is two times the identity matrix and whose bias is 1. `pipe` also has a `vae` with the method `decode()`.
 2. **Calls.** `run()` calls `pipe` two times and then `second_pipe` once. Both pipelines call `transformer`. Then `run()` calls `pipe.vae.decode()` directly, not through a pipeline. The first input of `pipe` has the dtype of the weight of the first block, as in a diffusers pipeline.
 3. **Reasons for this content.** The shared `transformer` gives calls of one object through two paths. A configuration of a best-case test lists it through only one of the pipelines, because the second path is a path error ([requirements_CP.md](requirements_CP.md): CP80.5). The two calls of `pipe` give call numbers above 1. The direct call of `decode()` gives a call without a pipeline around it. The `bfloat16` weight and inputs make both casts of B visible if the reference dtype is `float32` ([requirements_IB.md](requirements_IB.md): IB20, [requirements_RL.md](requirements_RL.md): RL100.2): without one of the two casts, the `Linear` gets two dtypes and raises, and without both casts, the outputs of the replay of the inputs of A are `bfloat16`. The values of the weight and of the bias are fixed, because each rank process has another random seed.
-4. **Values.** The outputs of a component depend only on its inputs, its parameters and the random-number states. One block draws random numbers from the default CPU generator, so a replay gives the same outputs only if the rank restores the states (RL100). Each rank makes the same calls in the same order.
+4. **Values.** The outputs of a component depend only on its inputs, its parameters and the random-number states. One block adds `torch.rand_like()` of its input to the input, with random numbers from the default CPU generator, so a replay gives the same outputs only if the rank restores the states (RL100). Each rank makes the same calls in the same order.
 5. A test that needs other content, for example a fault on one rank, extends this runner. It does not add a second one.
 
 ## 7. Direct runs of torchrun

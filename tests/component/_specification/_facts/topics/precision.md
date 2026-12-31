@@ -114,3 +114,10 @@ CPU `Linear(3, 3)` without autocast raises for mixed `bfloat16` and `float32` in
 
 1. Omitting one of the two casts stops the forward pass.
 2. Omitting both casts needs an output dtype check to detect it.
+
+## fake-pipe-replay-state.md
+
+A separate CPU generator with A's saved state reproduced the fake pipeline's float32 replay exactly. Using B's state changed the result despite successful fidelity checks and REPLAYED.
+
+1. Check the pipeline with distinct states and a draw in the reference dtype.
+2. First-block values can identify the input without identifying the source of the random-number state.

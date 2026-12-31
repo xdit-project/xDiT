@@ -16,7 +16,7 @@ import torch
 
 from harness import device, rank_log
 from harness import replay as replay_module
-from harness.data_files import read_outputs, rebuild_inputs, save_inputs, save_outputs
+from harness.data_files import read_inputs, read_outputs, rebuild_inputs, save_inputs, save_outputs
 from harness.extension_points import ExtensionPoints
 from harness.rank_input import RankInput
 from harness.rank_log import RankLogWriter
@@ -26,6 +26,8 @@ from harness.testing.import_probe import probe_imports
 
 # Not rank 0, so that the use of another rank number shows.
 RANK = 1
+# Different seeds, so that the random-number states of the tested rank and of A are never equal.
+SEED, SEED_OF_A = 1, 2
 ISSUE = ("aten::add: AssertionError: no dtype", "Traceback of the issue")
 ISSUE_TEXT = f"dtype audit: 1 issue(s), first: {ISSUE[0]}"
 FIDELITY = "fidelity"
@@ -160,7 +162,8 @@ class Rank:
     def dump(self, call_id, target, args=None, kwargs=None, output=None, args_of_a=None):
         """Write the files of a captured call of this rank, and the inputs of the same call of A.
 
-        By default, the output is the result of `target`, which draws from the saved random-number states.
+        By default, the output is the result of `target`, which draws from the saved random-number states. The file of A
+        has other states, so that a test can see from which file a replay takes them.
         """
         case_id = call_id.split(":")[0]
         self.targets[case_id] = target
@@ -173,7 +176,10 @@ class Rank:
             self.path(self.instance, call_id, "outputs"), target(*args, **kwargs) if output is None else output
         )
         if self.instance == "B":
-            save_inputs(self.path("A", call_id, "inputs"), args if args_of_a is None else args_of_a, kwargs, states)
+            states_of_a = (torch.Generator().manual_seed(SEED_OF_A).get_state(), None)
+            save_inputs(
+                self.path("A", call_id, "inputs"), args if args_of_a is None else args_of_a, kwargs, states_of_a
+            )
 
     def replay(self, final=(), calls=(), not_appropriate=None):
         lists = (list(final), list(calls), not_appropriate or {})
@@ -222,6 +228,8 @@ def make_rank(tmp_path, monkeypatch):
 
     monkeypatch.setattr(rank_log, "end_rank", end_rank)
     rng_state = torch.get_rng_state()
+    # Not torch.manual_seed(), which also changes the seeds of the CUDA devices.
+    torch.default_generator.manual_seed(SEED)
     yield make
     torch.set_rng_state(rng_state)
     for rank in ranks:
@@ -380,8 +388,12 @@ def test_random_number_states_of_the_read_apply_only_to_the_call(rank, kind, rai
 
     rank.replay_as(kind, "a:1")
 
-    [in_run, in_replay] = drawn
-    assert torch.equal(in_run, in_replay)
+    # A fidelity check uses the inputs file of the rank, and a replay of the inputs of A uses the file of A (RL100.2).
+    inputs_file = rank.path("B" if kind == FIDELITY else "A", "a:1", "inputs")
+    generator = torch.Generator()
+    generator.set_state(read_inputs(inputs_file).rng_states[0])
+    [_, in_replay] = drawn
+    assert torch.equal(in_replay, torch.rand(3, generator=generator))
     assert torch.equal(torch.get_rng_state(), before)
 
 

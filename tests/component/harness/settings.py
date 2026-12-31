@@ -177,8 +177,9 @@ def instance_settings_b(
 
     Layer 3 follows instance_b_new.md: 1. With `None` for `cross_attention_backend`, xDiT uses the self-attention
     backend of B also for cross-attention, also if `merged` sets the key `cross_attention_backend` (IB80). The names of
-    the backends are not checked. An `args` key with another spelling of an option, for example with `-`, stays; the
-    rank finds its effect after the parse (test_definition_3_2.md: 3.2.4).
+    the backends are not checked. An `args` key with another spelling of an option, for example with `-`, stays, and
+    its value can replace a value of the layers in the parse. The rank must find this (test_definition_3_2.md: 3.2.4).
+    No check exists yet, so a direct run gives no error for such a key.
     """
     set_args = {**_FORCED_ARGS, "attention_backend": self_attention_backend}
     removed_args = _REMOVED_ARGS_B

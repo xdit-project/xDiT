@@ -186,6 +186,28 @@ def test_first_block_replays_the_inputs_of_a_in_the_reference_dtype(run, log_a, 
 
             assert (x.dtype, read_output(run, outputs_file).dtype) == (torch.bfloat16, torch.bfloat16)
             assert output.dtype == torch.float32
-            # The block computes 2 * x + 1 (harness_tests.md: 6.1). Only this check shows that B used the inputs of the
-            # same rank of A: the later calls get random numbers, which differ between the ranks and the instances.
+            # The block computes 2 * x + 1 (harness_tests.md: 6.1). The inputs of the later calls contain random numbers,
+            # which differ between the ranks and the instances, so this also shows that B used the inputs of the same
+            # rank of A. The block draws no random numbers: the next test checks the random-number state.
             assert torch.equal(output, 2 * x.float() + 1)
+
+
+def test_pipeline_replays_with_the_random_number_state_of_a(run, log_a, log_b):
+    """B restores the state from the inputs file of the same rank and call of A (requirements_RL.md: RL100.4)."""
+    dumped, replayed = dumped_files(log_a), replay_files(log_b, "REPLAYED")
+
+    for call in CALLS:
+        if call[0] == "pipe":
+            inputs_file, _ = dumped[call]
+            inputs = read_inputs(run.config_dir / inputs_file)
+            [x] = inputs.args
+            cpu_state, _ = inputs.rng_states
+            generator = torch.Generator()
+            generator.set_state(cpu_state)
+            # The second block draws in the dtype of its input. The outputs of A are no reference for the noise: the same
+            # state can give other noise in bfloat16 (_facts/noise-depends-on-dtype.md).
+            noise = torch.rand(x.shape, generator=generator, dtype=torch.float32)
+            output = read_output(run, replayed[call])
+
+            assert output.dtype == torch.float32
+            assert torch.equal(output, 2 * x.float() + 1 + noise)

@@ -190,7 +190,9 @@ def run_setup(tmp_path_factory):
         rank_input = make_rank_input(reference={"dtype": dtype}).to_json()
         arguments = [rank_input, json.dumps(modules_before), json.dumps([BLOCKED, IMPORTABLE])]
         env = {
-            "PYTHONPATH": os.pathsep.join([os.environ["PYTHONPATH"], str(stubs)]),
+            # The stubs come first, because the first entry that has a package wins: a real package in the inherited
+            # value has no submodule `sub` (_facts/pythonpath-order-and-isolated.md).
+            "PYTHONPATH": os.pathsep.join([str(stubs), os.environ["PYTHONPATH"]]),
             # Without it, torch starts with two of the three settings of full precision
             # (_facts/tf32-defaults-env-override.md), and a test cannot see whether the code sets them.
             "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": "1",
@@ -207,6 +209,12 @@ def fp32_setup(run_setup):
     return run_setup("float32")
 
 
+@pytest.fixture(scope="module", params=["bfloat16", "float16"])
+def lower_precision_setup(request, run_setup):
+    """The result of `run_setup()` for each reference dtype other than fp32."""
+    return run_setup(request.param)
+
+
 def test_process_setup_imports_torch(fp32_setup):
     assert fp32_setup["error"] is None
     assert not fp32_setup["torch_before"]
@@ -216,6 +224,13 @@ def test_process_setup_imports_torch(fp32_setup):
 def test_all_vendor_packages_are_blocked_when_the_import_of_torch_starts(fp32_setup):
     # torch itself can import installed packages (instance_a_2_3.md: 2.3.3.1).
     assert fp32_setup["blocked_before_torch"] == BLOCKED
+
+
+def test_vendor_packages_are_also_blocked_for_a_lower_precision_reference(lower_precision_setup):
+    # Only the matrix precision depends on the reference dtype (instance_b_new.md: 2).
+    assert lower_precision_setup["error"] is None
+    assert lower_precision_setup["blocked_before_torch"] == BLOCKED
+    assert lower_precision_setup["blocked"] == BLOCKED
 
 
 def test_vendor_packages_look_not_installed(fp32_setup):
@@ -249,8 +264,7 @@ def test_float32_reference_forces_full_matrix_precision(fp32_setup):
     assert fp32_setup["settings"] == FULL_PRECISION
 
 
-@pytest.mark.parametrize("dtype", ["bfloat16", "float16"])
-def test_other_reference_imports_torch_and_changes_no_precision_setting(run_setup, tmp_path, dtype):
+def test_other_reference_imports_torch_and_changes_no_precision_setting(lower_precision_setup, tmp_path):
     code = READ_SETTINGS + "import json; print(json.dumps(settings))"
     completed = run_python(["-c", code], tmp_path, {"TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": "1"})
     assert completed.returncode == 0, completed.stderr
@@ -258,11 +272,9 @@ def test_other_reference_imports_torch_and_changes_no_precision_setting(run_setu
     # Each setting differs from full precision, so a change of any of them is visible.
     assert all(without_the_call[name] != value for name, value in FULL_PRECISION.items())
 
-    result = run_setup(dtype)
-
     # B imports torch for each reference dtype (instance_b_new.md: 2.2).
-    assert result["torch_after"]
-    assert result["settings"] == without_the_call
+    assert lower_precision_setup["torch_after"]
+    assert lower_precision_setup["settings"] == without_the_call
 
 
 # ---------------------------------------------------------------------------------------------------------------

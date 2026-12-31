@@ -15,7 +15,7 @@ with open(sys.argv[1], "w") as f:
             q = p.split("/"); ev[f"{q[-3]}/{q[-2][6:]}"] = rd(p).strip()
         vm = dict(l.split() for l in rd("/proc/vmstat").splitlines())
         psi = {k: [int(l.rsplit("total=")[1]) for l in rd(f"/proc/pressure/{k}").splitlines() if "total=" in l] for k in ("cpu", "io", "memory")}
-        f.write(json.dumps({"t": time.time(), "ev": ev, "vm": {k: int(vm.get(k, 0)) for k in ("nr_dirty", "nr_writeback", "allocstall_normal", "allocstall_movable", "compact_stall", "pgmigrate_success", "thp_split_page")}, "psi": psi}) + "\n")
+        f.write(json.dumps({"t": time.time(), "ev": ev, "vm": {k: int(vm.get(k, 0)) for k in ("nr_dirty", "nr_writeback", "allocstall_normal", "allocstall_movable", "compact_stall", "compact_daemon_migrate_scanned", "compact_daemon_wake", "thp_collapse_alloc", "pgmigrate_success", "thp_split_page")}, "psi": psi}) + "\n")
         f.flush(); time.sleep(0.1)
 ```
 

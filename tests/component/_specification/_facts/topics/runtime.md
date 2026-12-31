@@ -187,10 +187,11 @@ On ROCm, `expandable_segments:True` reportedly corrupts live tensors silently if
 
 ## kfd-eviction-slow-calls.md
 
-Single component calls stall for up to 15 s with idle GPUs, because the driver evicts the GPU queues while the kernel migrates host pages. This also occurs without the harness.
+Single component calls stall for up to 25 s with idle GPUs, because proactive memory compaction of the kernel makes the driver evict the GPU queues. This also occurs without the harness.
 
 1. A slow call does not show a slow kernel or a defect of xDiT.
 2. The growth of `evicted_ms` during a call identifies the effect.
-3. Benchmarks and user runs on the machine can have the same stalls.
-4. A deadline for a call needs a reserve of at least 15 s.
-5. The outputs of the affected calls stay bitwise equal.
+3. `vm.compaction_proactiveness=0` on the host removes the stalls.
+4. Benchmarks and user runs on the machine can have the same stalls.
+5. A deadline for a call needs a reserve of at least 25 s.
+6. The outputs of the affected calls stay bitwise equal.

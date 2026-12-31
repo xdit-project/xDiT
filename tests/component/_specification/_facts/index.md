@@ -99,7 +99,7 @@ To add facts, first read and follow `_rules.md`.
 - ignored-sigchld-hides-status.md — `run_in_pty()` or a wait for children hangs after the program ended, SIGCHLD ignored by the parent of the session
 - environ-marker-search.md — find surviving processes of a run by an environment variable, `/proc/<pid>/environ` empty after `Popen()` or `ProcessLookupError` for a live process, seldom failure of a cleanup test with a control process, small container
 - expandable-segments-rocm.md — `PYTORCH_ALLOC_CONF`, memory fragmentation or out-of-memory of an instance, silently wrong outputs or NaN after `empty_cache()`, hang at the first copy to the GPU, TD130
-- kfd-eviction-slow-calls.md — one call, replay, fidelity check or benchmark run much slower than a similar one, GPU stall with 0 % utilization, `evicted_ms`, memory compaction, call deadlines
+- kfd-eviction-slow-calls.md — one call, replay, fidelity check or benchmark run much slower than a similar one, GPU stall with 0 % utilization, `evicted_ms`, `vm.compaction_proactiveness`, call deadlines
 
 ## [precision](topics/precision.md) — Cast weights and audit dtypes
 

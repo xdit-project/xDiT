@@ -71,6 +71,7 @@ To add facts, first read and follow `_rules.md`.
 - list-option-changes-ranks.md — list in args emits extra flags, replacing attention_backend changes effective parallel degree and number of ranks
 - strptime-accepts-other-forms.md — timestamp check accepts missing zeros, lower case or digits outside ASCII, `TypeError` for a value that is not a string
 - nanosecond-time-values.md — duration or uptime loses nanoseconds as a `float`, resolution test passes by chance, `OverflowError` for a damaged number of seconds, parse a timestamp with 9 fraction digits
+- fromtimestamp-oserror.md — damaged or too large timestamp raises `OSError` (Errno 75) and not `ValueError`, parse error looks like an I/O error, test value for a time out of range
 
 ## [runtime](topics/runtime.md) — Launch workers, handle failures and free memory
 

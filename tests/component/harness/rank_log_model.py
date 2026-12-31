@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 
 from harness.names import rank_log_name
-from harness.rank_log import record_time
+from harness.rank_log import parse_timestamp, record_time
 from harness.rank_log_reader import read_records
 
 
@@ -172,9 +172,11 @@ def _fold(path: Path, instance: str, records: list[dict[str, object]]) -> RankLo
         audit_issues=None,
         invalid_records=[],
     )
+    # read_records() makes sure that the first record has a valid timestamp.
+    start_ns = parse_timestamp(records[0]["timestamp"]) if records else None
     has_started_record = False
     for position, record in enumerate(records):
-        time = log.last_time = record_time(record)
+        time = log.last_time = record_time(start_ns, record)
         if not _is_valid(record) or ("started" in record and has_started_record):
             log.invalid_records.append(record)
             continue

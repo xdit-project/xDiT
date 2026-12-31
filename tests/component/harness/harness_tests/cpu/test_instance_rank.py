@@ -52,10 +52,11 @@ def start_rank(tmp_path_factory):
 
 
 def read_records(config_dir, name=RANK_LOG):
-    """Return the records of the rank log without their timestamps."""
+    """Return the records of the rank log without their time fields."""
     records = [json.loads(line) for line in (config_dir / name).read_text(encoding="utf-8").splitlines()]
     for record in records:
-        del record["timestamp"]
+        del record["since_start"]
+        record.pop("timestamp", None)
     return records
 
 

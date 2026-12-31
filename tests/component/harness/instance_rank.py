@@ -60,7 +60,7 @@ def main(holder: RankLogHolder) -> int:
         )
         return 1
     holder.writer = writer
-    writer.write({"started": True, "world_size": world_size})
+    writer.write_started(world_size)
     # An empty value is also a value: load_factory() rejects it, so it does not select the default factory silently.
     if factory_spec is not None:
         writer.write({"runner_factory": factory_spec})

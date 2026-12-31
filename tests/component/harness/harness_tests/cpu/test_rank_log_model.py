@@ -8,7 +8,7 @@ from harness.rank_log_reader import append_records
 from harness.testing.import_probe import probe_imports
 
 
-START = datetime(2026, 12, 31, 10, 0, 0, tzinfo=timezone.utc)
+START = datetime(2026, 12, 31, 10, 0, 0, 123_456, tzinfo=timezone.utc)
 FILES = [["inputs.pt"], ["outputs.pt"]]
 STARTED = {"started": True, "world_size": 2}
 
@@ -19,10 +19,16 @@ def at(position):
 
 
 def stamped(records):
-    return [{"timestamp": at(i).strftime("%Y-%m-%dT%H:%M:%SZ"), **record} for i, record in enumerate(records)]
+    """Return `records` with the time fields of a rank log whose first record is at `START`."""
+    timestamp = {"timestamp": "2026-12-31T10:00:00.123456000Z"}
+    return [
+        {"since_start": float(i), **(timestamp if "started" in record else {}), **record}
+        for i, record in enumerate(records)
+    ]
 
 
 def write_log(directory, records, instance="A", rank=0):
+    """Write a rank log. If `records` is not empty, the first one must have `started`."""
     path = directory / f"{instance}_rank_{rank}.jsonl"
     path.write_text("".join(json.dumps(record) + "\n" for record in stamped(records)), encoding="utf-8")
     return path
@@ -133,6 +139,7 @@ def test_nested_open_calls_and_the_records_of_the_launcher(tmp_path):
     path = write_log(
         tmp_path,
         [
+            STARTED,
             call_record("ABOUT_TO_START", "pipe@1.vae@2", files=FILES),
             call_record("DUMPED", "pipe@1.vae@2", files=FILES),
             call_record("ABOUT_TO_START", **outer, files=FILES),
@@ -141,7 +148,7 @@ def test_nested_open_calls_and_the_records_of_the_launcher(tmp_path):
     )
 
     log = read_rank_log(tmp_path, "A", 0)
-    assert {call.call_id: call.statuses[-1].time for call in log.open_calls} == {"pipe@1": at(2), "pipe@1.vae@1": at(3)}
+    assert {call.call_id: call.statuses[-1].time for call in log.open_calls} == {"pipe@1": at(3), "pipe@1.vae@1": at(4)}
 
     append_records(
         path,
@@ -150,7 +157,7 @@ def test_nested_open_calls_and_the_records_of_the_launcher(tmp_path):
     log = read_rank_log(tmp_path, "A", 0)
     assert log.open_calls == []
     assert [(record.status, record.reason, record.position) for record in log.instance_statuses] == [
-        ("CRASHED", "signal 9", 4)
+        ("CRASHED", "signal 9", 5)
     ]
     call = log.cases["pipe"].calls["pipe@1"]
     assert (call.case_id, call.call_id, call.call_class) == ("pipe", "pipe@1", CallClass.SETTLED)
@@ -163,6 +170,7 @@ def test_statuses_of_a_call_have_the_fields_of_their_records(tmp_path):
     write_log(
         tmp_path,
         [
+            STARTED,
             call_record("ABOUT_TO_START", files=FILES),
             call_record("DUMPED", files=FILES, warnings=["w1", "w2"]),
             call_record("PRE_FIDELITY"),
@@ -176,12 +184,12 @@ def test_statuses_of_a_call_have_the_fields_of_their_records(tmp_path):
     [call] = read_rank_log(tmp_path, "B", 0).cases["vae"].calls.values()
 
     assert call.statuses == [
-        status_record("ABOUT_TO_START", 0, files=FILES),
-        status_record("DUMPED", 1, files=FILES, warnings=["w1", "w2"]),
-        status_record("PRE_FIDELITY", 2),
-        status_record("FIDELITY_FAILED", 3, reason="differs"),
-        status_record("PRE_REPLAY", 4, file="replay.pt"),
-        status_record("REPLAYED", 5, file="replay.pt"),
+        status_record("ABOUT_TO_START", 1, files=FILES),
+        status_record("DUMPED", 2, files=FILES, warnings=["w1", "w2"]),
+        status_record("PRE_FIDELITY", 3),
+        status_record("FIDELITY_FAILED", 4, reason="differs"),
+        status_record("PRE_REPLAY", 5, file="replay.pt"),
+        status_record("REPLAYED", 6, file="replay.pt"),
     ]
 
 
@@ -195,7 +203,7 @@ def test_statuses_of_a_call_have_the_fields_of_their_records(tmp_path):
     ],
 )
 def test_class_of_a_call_is_that_of_its_last_status_in_the_instance(tmp_path, instance, status, expected):
-    write_log(tmp_path, [call_record("ABOUT_TO_START"), call_record(status, files=FILES)], instance)
+    write_log(tmp_path, [STARTED, call_record("ABOUT_TO_START"), call_record(status, files=FILES)], instance)
 
     log = read_rank_log(tmp_path, instance, 0)
 
@@ -207,6 +215,7 @@ def test_statuses_of_the_three_scopes(tmp_path):
     write_log(
         tmp_path,
         [
+            STARTED,
             {"status": "UNSUPPORTED", "reason": "instance"},
             {"status": "UNSUPPORTED", "case": "vae", "reason": "case"},
             call_record("UNSUPPORTED", reason="call"),
@@ -216,16 +225,16 @@ def test_statuses_of_the_three_scopes(tmp_path):
 
     log = read_rank_log(tmp_path, "A", 0)
 
-    assert log.instance_statuses == [status_record("UNSUPPORTED", 0, "instance")]
+    assert log.instance_statuses == [status_record("UNSUPPORTED", 1, "instance")]
     assert log.cases["vae"].statuses == [
-        status_record("UNSUPPORTED", 1, "case"),
-        status_record("FAILED_TO_START", 3),
+        status_record("UNSUPPORTED", 2, "case"),
+        status_record("FAILED_TO_START", 4),
     ]
-    assert log.cases["vae"].calls["vae@1"].statuses == [status_record("UNSUPPORTED", 2, "call")]
+    assert log.cases["vae"].calls["vae@1"].statuses == [status_record("UNSUPPORTED", 3, "call")]
 
 
 def test_one_call_identifier_in_two_cases_gives_two_calls(tmp_path):
-    write_log(tmp_path, [call_record("ABOUT_TO_START", case="a"), call_record("CALL_EXCEPTION", case="b")])
+    write_log(tmp_path, [STARTED, call_record("ABOUT_TO_START", case="a"), call_record("CALL_EXCEPTION", case="b")])
 
     log = read_rank_log(tmp_path, "A", 0)
 
@@ -236,19 +245,21 @@ def test_one_call_identifier_in_two_cases_gives_two_calls(tmp_path):
 def test_pass_records_before_and_after_a_case_status(tmp_path):
     passed = {"case": "vae", "pass": True}
     write_log(
-        tmp_path, [passed, {"status": "NOT_REACHED", "case": "vae"}, passed, {"status": "NOT_REACHED", "case": "x"}]
+        tmp_path,
+        [STARTED, passed, {"status": "NOT_REACHED", "case": "vae"}, passed, {"status": "NOT_REACHED", "case": "x"}],
     )
 
     log = read_rank_log(tmp_path, "A", 0)
 
     case = log.cases["vae"]
-    assert (case.passed, case.pass_positions, [record.position for record in case.statuses]) == (True, [0, 2], [1])
+    assert (case.passed, case.pass_positions, [record.position for record in case.statuses]) == (True, [1, 3], [2])
     assert (log.cases["x"].passed, log.cases["x"].pass_positions) == (False, [])
 
 
 def test_sequence_that_the_status_graph_does_not_permit_stays_as_it_is(tmp_path):
     write_log(
-        tmp_path, [call_record("REPLAYED", file="f"), call_record("ABOUT_TO_START"), call_record("ABOUT_TO_START")]
+        tmp_path,
+        [STARTED, call_record("REPLAYED", file="f"), call_record("ABOUT_TO_START"), call_record("ABOUT_TO_START")],
     )
 
     log = read_rank_log(tmp_path, "A", 0)
@@ -332,15 +343,15 @@ def test_invalid_record_changes_only_the_last_time_and_the_invalid_records(tmp_p
 
 
 def test_invalid_record_of_a_new_case_adds_no_case(tmp_path):
-    write_log(tmp_path, [call_record("DUMPED")])
+    write_log(tmp_path, [STARTED, call_record("DUMPED")])
 
     assert read_rank_log(tmp_path, "A", 0).cases == {}
 
 
 def test_position_counts_the_invalid_records(tmp_path):
-    write_log(tmp_path, [{"finished": False}, {"case": "vae", "pass": True}])
+    write_log(tmp_path, [STARTED, {"finished": False}, {"case": "vae", "pass": True}])
 
-    assert read_rank_log(tmp_path, "A", 0).cases["vae"].pass_positions == [1]
+    assert read_rank_log(tmp_path, "A", 0).cases["vae"].pass_positions == [2]
 
 
 @pytest.mark.parametrize("world_size", [True, 1.0, 0, -1, None, "2"])
@@ -370,7 +381,7 @@ def test_number_of_ranks_comes_from_the_log_of_rank_0(tmp_path, started):
     assert [(log.started, log.last_time) for log in logs] == [(started, at(0)), (False, None), (True, at(1))]
 
 
-@pytest.mark.parametrize("records", [None, [], [{"started": True}], [{"phase": "loading"}]])
+@pytest.mark.parametrize("records", [None, [], [{"started": True}], [{"started": True}, {"phase": "loading"}]])
 def test_no_world_size_in_the_log_of_rank_0_gives_no_logs(tmp_path, records):
     if records is not None:
         write_log(tmp_path, records)

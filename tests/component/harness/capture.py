@@ -4,7 +4,7 @@ The functions of `device` are called through the module object, so that a test c
 2.8.3). This module imports no pytest (instance_a_2_3.md: 2.3).
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 import os
@@ -77,6 +77,8 @@ class _Call:
     """Why the inputs are not saved, or `None` if they are saved."""
     warnings: list[str]
     audit_issues: AuditIssues
+    elapsed: Callable[[], float]
+    """The timer of the call (requirements_RL.md: RL75)."""
 
 
 class Capture:
@@ -118,31 +120,33 @@ class Capture:
 
     def call_started(self, case_id: str, call_id: str, args: tuple, kwargs: dict[str, Any]) -> _Call:
         """Write ABOUT_TO_START and save the inputs. Never raises an `Exception`."""
-        with self._exceptions_end_the_rank(), self._points.pause_audit():
-            try:
-                device.synchronize()
-            except Exception as e:
-                # The record `exception=` cannot have the keys `case` and `call` (requirements_HLS.md: HLS30).
-                e.add_note(f"before the call {call_id} of the case {case_id} (RL65.3)")
-                raise
+        with self._exceptions_end_the_rank():
+            with self._points.pause_audit():
+                try:
+                    device.synchronize()
+                except Exception as e:
+                    # The record `exception=` cannot have the keys `case` and `call` (requirements_HLS.md: HLS30).
+                    e.add_note(f"before the call {call_id} of the case {case_id} (RL65.3)")
+                    raise
 
-            if case_id in self.unseen_cases:
-                self.unseen_cases.remove(case_id)
-            # Before the record: phase=after_run takes the calls that have a record from this map.
-            self.call_to_case[call_id] = case_id
-            basenames = (
-                data_file_name(self._instance, self._rank, call_id, INPUTS_CONTENT_ID),
-                data_file_name(self._instance, self._rank, call_id, OUTPUTS_CONTENT_ID),
-            )
-            self._basenames[call_id] = basenames
-            self._writer.write(
-                {"status": "ABOUT_TO_START", "case": case_id, "call": call_id, "files": _files_field(basenames)}
-            )
+                if case_id in self.unseen_cases:
+                    self.unseen_cases.remove(case_id)
+                # Before the record: phase=after_run takes the calls that have a record from this map.
+                self.call_to_case[call_id] = case_id
+                basenames = (
+                    data_file_name(self._instance, self._rank, call_id, INPUTS_CONTENT_ID),
+                    data_file_name(self._instance, self._rank, call_id, OUTPUTS_CONTENT_ID),
+                )
+                self._basenames[call_id] = basenames
+                self._writer.write(
+                    {"status": "ABOUT_TO_START", "case": case_id, "call": call_id, "files": _files_field(basenames)}
+                )
 
-            with self._writer.excluded():
-                problem, warnings = self._save_inputs(basenames, args, kwargs)
-            issues = self._points.open_audit_issues(f"call {call_id}")
-            return _Call(case_id, call_id, basenames, problem, warnings, issues)
+                with self._writer.excluded():
+                    problem, warnings = self._save_inputs(basenames, args, kwargs)
+                issues = self._points.open_audit_issues(f"call {call_id}")
+            # The timer starts last, so that it does not measure the work of the harness (RL75).
+            return _Call(case_id, call_id, basenames, problem, warnings, issues, self._writer.start_timer())
 
     def call_ended(self, token: _Call, result: object, exception: Exception | None) -> None:
         """Save the outputs, and write the record that ends the call.
@@ -152,14 +156,16 @@ class Capture:
         """
         returned = exception is None
         with self._exceptions_end_the_rank(), self._points.pause_audit():
-            self._points.close_audit_issues(token.audit_issues)
             if returned:
                 try:
                     device.synchronize()
+                    duration = token.elapsed()
                 except Exception as e:
                     exception = e
+            # After the timer, because it prints (RL75).
+            self._points.close_audit_issues(token.audit_issues)
             if exception is None:
-                self._end_returned_call(token, result)
+                self._end_returned_call(token, result, duration)
             else:
                 self._end_raised_call(token, exception)
 
@@ -201,7 +207,7 @@ class Capture:
         except Exception as e:
             return _save_problem(e), []
 
-    def _end_returned_call(self, call: _Call, result: object) -> None:
+    def _end_returned_call(self, call: _Call, result: object, duration: float) -> None:
         problem = call.audit_issues.combine(call.inputs_problem)
         if problem is None:
             with self._writer.excluded():
@@ -210,9 +216,9 @@ class Capture:
                 except Exception as e:
                     problem = _save_problem(e)
         if problem is not None:
-            self._write_end(call, "UNSUPPORTED", problem_fields(problem))
+            self._write_end(call, "UNSUPPORTED", {"duration": duration, **problem_fields(problem)})
             return
-        self._write_end(call, "DUMPED", {"files": _files_field(call.basenames)})
+        self._write_end(call, "DUMPED", {"duration": duration, "files": _files_field(call.basenames)})
         self.replay_list.append(call.call_id)
 
     def _end_raised_call(self, call: _Call, exception: Exception) -> None:

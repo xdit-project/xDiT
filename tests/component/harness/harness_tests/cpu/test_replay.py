@@ -120,6 +120,7 @@ class Rank:
         )
         self.points = RecordingPoints(rank_input, self.events)
         self.writer = RankLogWriter(self.config_dir, instance, RANK)
+        self.writer.write_started(2)
         self.writer.start_phase("replay")
         write = self.writer.write
 
@@ -191,11 +192,13 @@ class Rank:
         self.replay(**{"final" if kind == FIDELITY else "calls": call_ids})
 
     def records(self):
-        """The records after `phase=replay`, without the timestamp."""
+        """The records after `phase=replay`, without `since_start` and `duration`."""
         lines = (self.directory / f"{self.instance}_rank_{RANK}.jsonl").read_text(encoding="utf-8").splitlines()
-        records = [json.loads(line) for line in lines[1:]]
+        records = [json.loads(line) for line in lines[2:]]
         for record in records:
-            del record["timestamp"]
+            del record["since_start"]
+            # test_duration_has_only_the_call_and_the_synchronization_after_it() reads it from the file.
+            record.pop("duration", None)
         return records
 
     def statuses(self):
@@ -635,6 +638,63 @@ def test_audit_issue(rank, kind, raises):
         f"{action} {WHAT[kind]} of the call {call_id}" for call_id in ("a:1", "b:1") for action in ("open", "close")
     ]
     assert rank.points.open_issues == []
+
+
+# duration
+
+
+@pytest.mark.parametrize(
+    "kind, outcome, status",
+    [
+        (FIDELITY, "good", "FIDELITY_PASSED"),
+        (FIDELITY, "different", "FIDELITY_FAILED"),
+        (OF_A, "good", "REPLAYED"),
+        (OF_A, "not saved", "REPLAY_WRITE_FAILED"),
+        (FIDELITY, "exception", "FIDELITY_EXCEPTION"),
+        (OF_A, "exception", "REPLAY_EXCEPTION"),
+        (FIDELITY, "not read", "FIDELITY_READ_FAILED"),
+        (OF_A, "not read", "REPLAY_READ_FAILED"),
+        (OF_A, "not cast", "REPLAY_CAST_FAILED"),
+    ],
+)
+def test_duration_has_only_the_call_and_the_synchronization_after_it(rank, monkeypatch, kind, outcome, status):
+    now_ns = 0
+
+    def taking(seconds, function):
+        def timed(*args):
+            nonlocal now_ns
+            now_ns += round(seconds * 10**9)
+            return function(*args)
+
+        return timed
+
+    rank.dump("a:1", add_one)
+    target = {"different": lambda x: x, "not saved": lambda x: object(), "exception": raising(ValueError("broken"))}
+    rank.targets["a"] = taking(1000.0, target.get(outcome, add_one))
+    if outcome == "not cast":
+        rank.points.cast = raising(ValueError("broken"))
+    monkeypatch.setattr(rank_log, "time", types.SimpleNamespace(monotonic_ns=lambda: now_ns))
+    monkeypatch.setattr(device, "synchronize", taking(100.0, rank.synchronize))
+    monkeypatch.setattr(torch.distributed, "barrier", taking(1.0, rank.barrier))
+    read = raising(OSError("broken")) if outcome == "not read" else replay_module.read_inputs
+    monkeypatch.setattr(replay_module, "read_inputs", taking(2.0, read))
+    for seconds, name in ((4.0, "read_outputs"), (8.0, "save_outputs"), (16.0, "compare_outputs")):
+        monkeypatch.setattr(replay_module, name, taking(seconds, getattr(replay_module, name)))
+    monkeypatch.setattr(device, "set_rng_states", taking(32.0, rank.set_rng_states))
+    for seconds, name in ((64.0, "cast_inputs_of_a"), (128.0, "open_audit_issues"), (256.0, "close_audit_issues")):
+        monkeypatch.setattr(rank.points, name, taking(seconds, getattr(rank.points, name)))
+    context = rank.points.model_execution_context
+    monkeypatch.setattr(rank.points, "model_execution_context", taking(512.0, context))
+
+    rank.replay_as(kind, "a:1")
+
+    lines = (rank.directory / f"B_rank_{RANK}.jsonl").read_text(encoding="utf-8").splitlines()
+    [start, end] = [record for record in map(json.loads, lines) if "call" in record]
+    assert "duration" not in start
+    assert end["status"] == status
+    has_duration = outcome in ("good", "different", "not saved")
+    assert end.get("duration") == (1100.0 if has_duration else None)
+    assert ("duration" in end) == has_duration
 
 
 # Warnings

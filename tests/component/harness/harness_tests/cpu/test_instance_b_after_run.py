@@ -43,7 +43,7 @@ def call_record(status, call, case, **fields):
 def write_log(directory, records):
     """Write the log of rank `RANK` of A as the rank does."""
     writer = RankLogWriter(str(directory), "A", RANK)
-    writer.write({"started": True, "world_size": 2})
+    writer.write_started(2)
     writer.start_phase("run")
     for record in records:
         writer.write(record)
@@ -91,7 +91,7 @@ def test_call_with_dumped_and_then_mismatch_is_in_all_lists(points, tmp_path):
 def test_truncated_line_before_records_of_the_launcher_is_skipped(points, tmp_path, log_path):
     write_log(tmp_path, [call_record("DUMPED", "vae:1", "vae")])
     with open(log_path, "ab") as file:
-        file.write(b'{"timestamp": "2026-12-31T10:00:00Z", "status": "DUMP')
+        file.write(b'{"since_start": 1.5, "status": "DUMP')
     append_records(log_path, [{"status": "CRASHED"}, {"status": "FAILED_TO_START", "case": "vae"}])
     assert b"[truncated]\n" in log_path.read_bytes()
 

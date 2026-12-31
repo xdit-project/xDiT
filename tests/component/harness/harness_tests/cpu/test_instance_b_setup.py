@@ -309,7 +309,7 @@ def test_invalid_reference_ends_the_rank_with_an_exception_record(tmp_path, tmp_
     assert completed.returncode == 1
     records = [json.loads(line) for line in (tmp_path / "B_rank_0.jsonl").read_text(encoding="utf-8").splitlines()]
     # The object is made before the first phase.
-    assert [sorted(record.keys() - {"timestamp"}) for record in records] == [
+    assert [sorted(record.keys() - {"timestamp", "since_start"}) for record in records] == [
         ["started", "world_size"],
         ["runner_factory"],
         ["exception", "traceback"],

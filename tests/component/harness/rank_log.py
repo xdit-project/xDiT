@@ -4,9 +4,10 @@ The rank imports this module before `process_setup()`, so it imports no torch an
 (instance_a_2_3.md: 2.3).
 """
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import math
 import os
 import sys
 import time
@@ -24,35 +25,65 @@ Only texts: an exception object would keep the tensors of a call in memory (_fac
 
 PHASES = ("initialization", "loading", "run", "after_run", "replay", "cleanup")
 
-_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+_NS_PER_SECOND = 1_000_000_000
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+# The part of `timestamp` before the fraction, because strftime() and strptime() do not support nanoseconds.
+_SECONDS_FORMAT = "%Y-%m-%dT%H:%M:%S"
 
 
-def record_line(fields: dict[str, object]) -> str:
-    """Return the line of a rank-log record: `fields` and the current time as strict JSON, with the final newline.
+def record_line(fields: dict[str, object], since_start: float) -> str:
+    """Return the line of a rank-log record: `fields` and `since_start` as strict JSON, with the final newline.
 
-    Does not change `fields`. Raises `ValueError` if `fields` has the key `timestamp`, and the exceptions of
-    `encode_json()`. Accepts the key `duration_excluded`, which only a record of the rank in phase=run may have
-    (files_new_2.md: 2.5): each other caller makes sure that `fields` does not have it.
+    Does not change `fields`. Raises `ValueError` if `fields` has the key `since_start`, and the exceptions of
+    `encode_json()`. Accepts the keys `timestamp` and `duration_excluded`, which only some records may have
+    (files_new_2.md: 2.5): each caller makes sure that they are only in these records.
     """
-    if "timestamp" in fields:
-        raise ValueError("the key 'timestamp' is reserved: each record gets it automatically")
-    timestamp = datetime.now(timezone.utc).strftime(_TIMESTAMP_FORMAT)
-    return encode_json({"timestamp": timestamp, **fields}) + "\n"
+    if "since_start" in fields:
+        raise ValueError("the key 'since_start' is reserved: each record gets it automatically")
+    return encode_json({"since_start": since_start, **fields}) + "\n"
 
 
-def record_time(record: Mapping[str, object]) -> datetime:
-    """Return the time of the key `timestamp` of `record`, with the time zone UTC.
+def format_timestamp(time_ns: int) -> str:
+    """Return the value of the key `timestamp` for `time_ns`, the nanoseconds since the epoch (RL10)."""
+    seconds, nanoseconds = divmod(time_ns, _NS_PER_SECOND)
+    text = datetime.fromtimestamp(seconds, timezone.utc).strftime(_SECONDS_FORMAT)
+    return f"{text}.{nanoseconds:09d}Z"
 
-    Raises `ValueError` if the key is missing or if its value does not have exactly the format of `record_line()`.
+
+def parse_timestamp(value: object) -> int:
+    """Return the nanoseconds since the epoch for `value`: the inverse of `format_timestamp()`.
+
+    Raises `ValueError` for each value that `format_timestamp()` cannot make.
     """
-    text = record.get("timestamp")
-    if isinstance(text, str):
-        with suppress(ValueError):
-            time_utc = datetime.strptime(text, _TIMESTAMP_FORMAT).replace(tzinfo=timezone.utc)
-            # strptime() also accepts other forms, such as 2026-1-1T0:0:0Z (_facts/strptime-accepts-other-forms.md).
-            if time_utc.strftime(_TIMESTAMP_FORMAT) == text:
-                return time_utc
-    raise ValueError(f"the key 'timestamp' must have a UTC time YYYY-MM-DDThh:mm:ssZ, but its value is {text!r}")
+    if isinstance(value, str):
+        # A fraction with too many digits can give a time that is out of range. fromtimestamp() then raises any of these
+        # types (_facts/fromtimestamp-oserror.md).
+        with suppress(ValueError, OverflowError, OSError):
+            seconds_text, _, fraction = value.partition(".")
+            time_utc = datetime.strptime(seconds_text, _SECONDS_FORMAT).replace(tzinfo=timezone.utc)
+            time_ns = (time_utc - _EPOCH) // timedelta(seconds=1) * _NS_PER_SECOND + int(fraction.removesuffix("Z"))
+            # strptime() and int() also accept other forms, such as 2026-1-1T0:0:0
+            # (_facts/strptime-accepts-other-forms.md).
+            if format_timestamp(time_ns) == value:
+                return time_ns
+    raise ValueError(
+        f"the key 'timestamp' must have a UTC time YYYY-MM-DDThh:mm:ss.nnnnnnnnnZ, but its value is {value!r}"
+    )
+
+
+def record_time(start_ns: int, record: Mapping[str, object]) -> datetime:
+    """Return the absolute time of `record`, in UTC and with a resolution of microseconds.
+
+    `start_ns` is the `parse_timestamp()` of the first record of the rank log. Raises `ValueError` if `since_start` is
+    missing or not a finite `float`, or if the time is outside the range of `datetime`.
+    """
+    since_start = record.get("since_start")
+    if type(since_start) is not float or not math.isfinite(since_start):
+        raise ValueError(f"the key 'since_start' must have a finite float, but its value is {since_start!r}")
+    try:
+        return _EPOCH + timedelta(microseconds=start_ns // 1000) + timedelta(seconds=since_start)
+    except OverflowError as e:
+        raise ValueError(f"the key 'since_start' gives a time that is out of range: {since_start!r}") from e
 
 
 class RankLogWriter:
@@ -61,11 +92,16 @@ class RankLogWriter:
     The construction creates the file and raises the errors of `open()`, also if the file exists. Each record is in the
     file when the method that writes it returns. If a record cannot be written, the process ends with exit code 1,
     because a log that lost a record misleads its readers (instance_a_2_5.md: 2.5.6).
+
+    The first record must be the one of `write_started()`. All intervals are integers of nanoseconds, because a `float`
+    of the monotonic clock loses resolution when the uptime of the machine grows.
     """
 
     def __init__(self, config_dir: str, instance: str, rank: int) -> None:
         self._phase: str | None = None
-        self._duration_excluded = 0.0
+        self._start_ns: int | None = None
+        """The monotonic time of the first record, or `None` before it."""
+        self._duration_excluded_ns = 0
         self._in_excluded = False
         self._file = open(os.path.join(config_dir, rank_log_name(instance, rank)), "x", encoding="utf-8")
 
@@ -77,6 +113,22 @@ class RankLogWriter:
         """Close the file. Does nothing for a closed writer, and can raise, as `close()` of a Python file."""
         self._file.close()
 
+    def write_started(self, world_size: int) -> None:
+        """Write the first record, `started=true`, whose time is the zero point of `since_start` (RL10, RL30).
+
+        A second call, like an error of the file, ends the process and does not raise.
+        """
+        try:
+            if self._start_ns is not None:
+                raise ValueError("the rank log already has its record 'started'")
+            # Directly one after the other, because both values stand for the same moment.
+            timestamp_ns = time.time_ns()
+            self._start_ns = time.monotonic_ns()
+            fields = {"started": True, "world_size": world_size, "timestamp": format_timestamp(timestamp_ns)}
+            self._write_line(record_line(fields, 0.0))
+        except Exception as e:
+            self._end_after_failed_write(e)
+
     def start_phase(self, name: str) -> None:
         """Make `name` the current phase and write the record `phase=<name>` (RL20).
 
@@ -87,22 +139,26 @@ class RankLogWriter:
         # The phase changes before the write, because it decides whether the record gets `duration_excluded`.
         self._phase = name
         if name == "run":
-            self._duration_excluded = 0.0
+            self._duration_excluded_ns = 0
         self.write({"phase": name})
 
     def write(self, fields: dict[str, object]) -> None:
         """Write one record with `fields`, and in phase=run with `duration_excluded` (RL70). Does not change `fields`.
 
-        The values must be those that `encode_json()` permits. The keys `timestamp` and `duration_excluded` are
-        reserved. A violation, like an error of the file, ends the process and does not raise.
+        The values must be those that `encode_json()` permits. The keys `timestamp`, `since_start` and
+        `duration_excluded` are reserved, and `write_started()` must come first. A violation, like an error of the
+        file, ends the process and does not raise.
         """
         try:
-            if "duration_excluded" in fields:
-                raise ValueError("the key 'duration_excluded' is reserved: the writer adds it in phase=run")
+            if self._start_ns is None:
+                raise ValueError("write_started() must write the first record of the rank log")
+            # record_line() rejects `since_start`.
+            for key in ("timestamp", "duration_excluded"):
+                if key in fields:
+                    raise ValueError(f"the key {key!r} is reserved: the writer adds it to the records that have it")
             if self._phase == "run":
-                fields = {**fields, "duration_excluded": self._duration_excluded}
-            self._file.write(record_line(fields))
-            self._file.flush()
+                fields = {**fields, "duration_excluded": self._duration_excluded_ns / _NS_PER_SECOND}
+            self._write_line(record_line(fields, (time.monotonic_ns() - self._start_ns) / _NS_PER_SECOND))
         except Exception as e:
             self._end_after_failed_write(e)
 
@@ -116,12 +172,31 @@ class RankLogWriter:
             yield
             return
         self._in_excluded = True
-        start = time.monotonic()
+        start_ns = time.monotonic_ns()
         try:
             yield
         finally:
-            self._duration_excluded += time.monotonic() - start
+            self._duration_excluded_ns += time.monotonic_ns() - start_ns
             self._in_excluded = False
+
+    def start_timer(self) -> Callable[[], float]:
+        """Start a timer, and return a function that gives the seconds since the start (RL75).
+
+        The result does not include the growth of `duration_excluded` since the start. Precondition: neither this
+        method nor the function is called inside `excluded()`, whose block counts only when it ends.
+        """
+        excluded_at_start_ns = self._duration_excluded_ns
+        start_ns = time.monotonic_ns()
+
+        def elapsed() -> float:
+            duration_ns = time.monotonic_ns() - start_ns
+            return (duration_ns - (self._duration_excluded_ns - excluded_at_start_ns)) / _NS_PER_SECOND
+
+        return elapsed
+
+    def _write_line(self, line: str) -> None:
+        self._file.write(line)
+        self._file.flush()
 
     def _end_after_failed_write(self, error: Exception) -> NoReturn:
         try:

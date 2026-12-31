@@ -148,3 +148,11 @@ A nanosecond clock value loses 1 ns steps when it becomes a `float` in seconds, 
 2. A resolution test compares the exact value, because an inexact difference is also above 0.
 3. Adding a large finite number of seconds to a `datetime` raises `OverflowError`, not `ValueError`.
 4. `strptime()` rejects 9 fraction digits, and `fromisoformat()` accepts many other forms.
+
+## fromtimestamp-oserror.md
+
+`datetime.fromtimestamp()` raises `ValueError`, `OSError` or `OverflowError` for a time that is out of range, depending on its size.
+
+1. Convert all three types in a parser that promises `ValueError`.
+2. An escaped `OSError` looks like an I/O error of the file.
+3. A test with one very large value does not cover `OSError`.

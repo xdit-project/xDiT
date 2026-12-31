@@ -116,11 +116,12 @@ def rank(request):
 
 @pytest.fixture
 def records(run, rank):
-    """The records of the rank log of `rank`, without their timestamps."""
+    """The records of the rank log of `rank`, without their time fields."""
     text = (run.config_dir / f"A_rank_{rank}.jsonl").read_text(encoding="utf-8")
     records = [json.loads(line) for line in text.splitlines()]
     for record in records:
-        del record["timestamp"]
+        del record["since_start"]
+        record.pop("timestamp", None)
     return records
 
 

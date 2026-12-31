@@ -70,6 +70,7 @@ class Rank:
         )
         self.points = RecordingPoints(rank_input, self.events)
         self.writer = RankLogWriter(self.config_dir, "A", RANK)
+        self.writer.write_started(2)
         self.capture = Capture(cases, self.points, self.writer, "A", self.config_dir, RANK)
 
     def call(self, case_id, call_id, exception=None):
@@ -95,7 +96,7 @@ class Rank:
             write(fields)
             # From the file, so that the event has the content that a reader of the log gets.
             record = json.loads(self.log.read_text(encoding="utf-8").splitlines()[-1])
-            del record["timestamp"]
+            del record["since_start"]
             self.events.append(record)
 
         self.writer.write = recording_write

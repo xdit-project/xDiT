@@ -1,16 +1,24 @@
 from datetime import datetime, timedelta, timezone
 import json
+import math
 import os
 import re
 import subprocess
 import sys
 import time
-import types
 
 import pytest
 
 from harness import rank_log
-from harness.rank_log import RankLogWriter, exception_texts, problem_fields, record_line, record_time
+from harness.rank_log import (
+    RankLogWriter,
+    exception_texts,
+    format_timestamp,
+    parse_timestamp,
+    problem_fields,
+    record_line,
+    record_time,
+)
 from harness.testing.import_probe import probe_imports
 
 
@@ -18,18 +26,42 @@ PHASES = ["initialization", "loading", "run", "after_run", "replay", "cleanup"]
 OTHER_PHASES = [name for name in PHASES if name != "run"]
 
 
+# 2026-12-31T23:58:59.000000001Z in nanoseconds since the epoch.
+TIME_NS = 1_798_761_539_000_000_001
+
+
 @pytest.fixture
 def writer(tmp_path):
+    """A writer whose log has the first record."""
     writer = RankLogWriter(str(tmp_path), "A", 0)
+    writer.write_started(8)
     yield writer
     writer.close()
 
 
+class Clock:
+    """The clocks of the writer, which move only when a test calls `advance()`."""
+
+    def __init__(self):
+        # Above 2**53, so that a conversion to `float` before the subtraction loses the nanoseconds
+        # (_facts/nanosecond-time-values.md).
+        self.monotonic = 2**53 + 1
+        self.system = TIME_NS
+
+    def advance(self, seconds=0, ns=0):
+        self.monotonic += round(seconds * 10**9) + ns
+
+    def monotonic_ns(self):
+        return self.monotonic
+
+    def time_ns(self):
+        return self.system
+
+
 @pytest.fixture
 def clock(monkeypatch):
-    """The monotonic clock of the writer, which moves only when a test changes `now`."""
-    clock = types.SimpleNamespace(now=100.0)
-    monkeypatch.setattr(rank_log, "time", types.SimpleNamespace(monotonic=lambda: clock.now))
+    clock = Clock()
+    monkeypatch.setattr(rank_log, "time", clock)
     return clock
 
 
@@ -40,96 +72,125 @@ def read_records(directory, name="A_rank_0.jsonl"):
     return [json.loads(line) for line in text.split("\n")[:-1]]
 
 
-def without_timestamp(records):
-    return [{key: value for key, value in record.items() if key != "timestamp"} for record in records]
+def without_since_start(records):
+    return [{key: value for key, value in record.items() if key != "since_start"} for record in records]
+
+
+def later_records(directory):
+    """Return the records after the first one, which `write_started()` writes, without `since_start`."""
+    first, *records = read_records(directory)
+    assert first["started"] is True
+    return without_since_start(records)
 
 
 # record_line()
 
 
 def test_record_line_is_one_line_of_strict_json():
-    line = record_line({"case": "vae/中文", "traceback": "a\nb\u2028c\udce9", "files": [["x"], []], "pass": True})
+    fields = {"case": "vae/中文", "traceback": "a\nb\u2028c\udce9", "files": [["x"], []], "pass": True}
+
+    line = record_line(fields, 1.5)
 
     assert line.endswith("\n")
     assert len(line.splitlines()) == 1
-    record = json.loads(line)
-    del record["timestamp"]
-    assert record == {"case": "vae/中文", "traceback": "a\nb\u2028c\udce9", "files": [["x"], []], "pass": True}
+    assert json.loads(line) == {"since_start": 1.5, **fields}
 
 
-def test_timestamp_is_the_current_time_in_utc(monkeypatch):
-    monkeypatch.setenv("TZ", "XYZ-5")  # A local time of UTC+5.
-    time.tzset()
-    try:
-        before = datetime.now(timezone.utc)
-        text = json.loads(record_line({}))["timestamp"]
-        after = datetime.now(timezone.utc)
-    finally:
-        monkeypatch.undo()
-        time.tzset()
-
-    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", text)
-    timestamp = datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    # The format has a resolution of one second.
-    assert before - timedelta(seconds=1) < timestamp <= after
-
-
-def test_record_line_rejects_the_timestamp_key():
-    with pytest.raises(ValueError, match="timestamp"):
-        record_line({"timestamp": "2026-01-01T00:00:00Z"})
+def test_record_line_rejects_the_since_start_key():
+    with pytest.raises(ValueError, match="since_start"):
+        record_line({"since_start": 1.0}, 1.0)
 
 
 def test_record_line_does_not_change_the_fields():
     fields = {"finished": True}
 
-    record_line(fields)
+    record_line(fields, 1.0)
 
     assert fields == {"finished": True}
 
 
-# record_time()
+# The time functions
 
 
-def test_record_time_is_in_utc():
-    record = {"timestamp": "2026-12-31T23:58:59Z", "finished": True}
+@pytest.mark.parametrize(
+    "time_ns, text",
+    [
+        (0, "1970-01-01T00:00:00.000000000Z"),
+        (TIME_NS, "2026-12-31T23:58:59.000000001Z"),
+        (TIME_NS + 999_999_998, "2026-12-31T23:58:59.999999999Z"),
+        (-1, "1969-12-31T23:59:59.999999999Z"),
+    ],
+)
+def test_timestamp_has_all_nanoseconds_in_both_directions(time_ns, text):
+    assert format_timestamp(time_ns) == text
+    assert parse_timestamp(text) == time_ns
 
-    assert record_time(record) == datetime(2026, 12, 31, 23, 58, 59, tzinfo=timezone.utc)
-    assert record_time(record).utcoffset() == timedelta(0)
+
+def test_timestamp_is_in_utc(monkeypatch):
+    monkeypatch.setenv("TZ", "XYZ-5")  # A local time of UTC+5.
+    time.tzset()
+    try:
+        text = format_timestamp(TIME_NS)
+        time_ns = parse_timestamp(text)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+    assert (text, time_ns) == ("2026-12-31T23:58:59.000000001Z", TIME_NS)
 
 
-def test_record_time_reads_the_timestamp_of_record_line():
-    before = datetime.now(timezone.utc).replace(microsecond=0)
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        TIME_NS,
+        ["2026-12-31T23:58:59.000000001Z"],
+        "",
+        "2026-12-31",
+        "2026-12-31T23:58:59Z",
+        "2026-12-31T23:58:59.Z",
+        "2026-12-31T23:58:59.5Z",
+        "2026-12-31T23:58:59.0000000010Z",
+        # Times that are out of range in different ways (_facts/fromtimestamp-oserror.md).
+        "2026-12-31T23:58:59." + "1" * 27 + "Z",
+        "2026-12-31T23:58:59." + "9" * 100 + "Z",
+        "2026-12-31T23:58:59.000000001",
+        "2026-12-31T23:58:59.000000001ZZ",
+        "2026-12-31T23:58:59.000000001+00:00",
+        "2026-12-31 23:58:59.000000001Z",
+        "2026-12-31t23:58:59.000000001z",
+        "2026-12-31T23:58:59.000000001Z\n",
+        "2026-12-31T23:58:59.00000_001Z",
+        "2026-12-31T23:58:59.-00000001Z",
+        "2026-1-1T0:0:0.000000001Z",
+        "2026-02-30T00:00:00.000000001Z",
+        "2026-12-31T23:58:5\u0665.000000001Z",
+        "2026-12-31T23:58:59.00000000\u0665Z",
+    ],
+    ids=ascii,
+)
+def test_parse_timestamp_rejects_each_other_value(value):
+    with pytest.raises(ValueError, match="timestamp"):
+        parse_timestamp(value)
 
-    assert before <= record_time(json.loads(record_line({}))) <= datetime.now(timezone.utc)
+
+@pytest.mark.parametrize("since_start", [0.0, 1.25, -1.25])
+def test_record_time_is_the_start_plus_since_start_in_utc(since_start):
+    result = record_time(TIME_NS + 123_456_000, {"since_start": since_start, "finished": True})
+
+    start = datetime(2026, 12, 31, 23, 58, 59, 123_456, tzinfo=timezone.utc)
+    assert result == start + timedelta(seconds=since_start)
+    assert result.utcoffset() == timedelta(0)
 
 
 @pytest.mark.parametrize(
     "record",
-    [{}]
-    + [
-        {"timestamp": value}
-        for value in [
-            None,
-            1767225599,
-            ["2026-12-31T23:58:59Z"],
-            "",
-            "2026-12-31",
-            "2026-12-31T23:58:59",
-            "2026-12-31T23:58:59+00:00",
-            "2026-12-31T23:58:59.5Z",
-            "2026-12-31 23:58:59Z",
-            "2026-12-31t23:58:59z",
-            "2026-12-31T23:58:59Z\n",
-            "2026-1-1T0:0:0Z",
-            "2026-02-30T00:00:00Z",
-            "2026-12-31T23:58:5\u0665Z",
-        ]
-    ],
+    [{}] + [{"since_start": value} for value in [None, 1, True, "1.0", [1.0], math.nan, math.inf, 1e300, -1e11, 1e12]],
     ids=ascii,
 )
-def test_record_time_rejects_each_other_format(record):
-    with pytest.raises(ValueError, match="timestamp"):
-        record_time(record)
+def test_record_time_rejects_each_other_since_start(record):
+    with pytest.raises(ValueError, match="since_start"):
+        record_time(TIME_NS, record)
 
 
 # Creation
@@ -172,14 +233,44 @@ def test_close_works_as_that_of_a_file(tmp_path):
 # Records
 
 
-def test_records_are_appended_and_visible_directly_after_each_write(tmp_path, writer):
-    writer.write({"started": True, "world_size": 8})
-    assert without_timestamp(read_records(tmp_path)) == [{"started": True, "world_size": 8}]
+def test_records_are_appended_and_visible_directly_after_each_write(tmp_path, clock):
+    writer = RankLogWriter(str(tmp_path), "A", 0)
+    clock.advance(5.0)
 
+    writer.write_started(8)
+    started = {
+        "started": True,
+        "world_size": 8,
+        "timestamp": "2026-12-31T23:58:59.000000001Z",
+        "since_start": 0.0,
+    }
+    assert read_records(tmp_path) == [started]
+    assert type(read_records(tmp_path)[0]["since_start"]) is float
+
+    clock.advance(1.5)
+    # A change of the system clock has no effect on `since_start`.
+    clock.system += 10**12
     writer.write({"finished": True})
-    records = read_records(tmp_path)
-    assert without_timestamp(records) == [{"started": True, "world_size": 8}, {"finished": True}]
-    assert all("timestamp" in record for record in records)
+    assert read_records(tmp_path) == [started, {"finished": True, "since_start": 1.5}]
+
+    clock.advance(1.0)
+    writer.start_phase("cleanup")
+    assert read_records(tmp_path)[2:] == [{"phase": "cleanup", "since_start": 2.5}]
+    writer.close()
+
+
+def test_times_have_the_resolution_of_nanoseconds(tmp_path, clock, writer):
+    writer.start_phase("run")
+    elapsed = writer.start_timer()
+    clock.advance(ns=1)
+    assert elapsed() == 1e-09
+    with writer.excluded():
+        clock.advance(ns=1)
+
+    writer.write({"case": "vae"})
+
+    assert read_records(tmp_path)[-1] == {"case": "vae", "since_start": 2e-09, "duration_excluded": 1e-09}
+    assert elapsed() == 1e-09
 
 
 @pytest.mark.parametrize("phase", PHASES)
@@ -196,27 +287,27 @@ def test_phase_field_of_write_does_not_change_the_phase(tmp_path, writer):
     writer.write({"phase": "run"})
     writer.write({"case": "vae"})
 
-    assert without_timestamp(read_records(tmp_path)) == [{"phase": "run"}, {"case": "vae"}]
+    assert later_records(tmp_path) == [{"phase": "run"}, {"case": "vae"}]
 
 
 @pytest.mark.parametrize("name", OTHER_PHASES)
 def test_start_phase_writes_the_name(tmp_path, writer, name):
     writer.start_phase(name)
 
-    assert without_timestamp(read_records(tmp_path)) == [{"phase": name}]
+    assert later_records(tmp_path) == [{"phase": name}]
 
 
 @pytest.mark.parametrize("name", ["", "Run", "after run", None])
 def test_unknown_phase_raises_and_changes_nothing(tmp_path, writer, clock, name):
     writer.start_phase("run")
     with writer.excluded():
-        clock.now += 2.0
+        clock.advance(2.0)
 
     with pytest.raises(ValueError, match="phase"):
         writer.start_phase(name)
 
     writer.write({"case": "vae"})
-    assert without_timestamp(read_records(tmp_path)) == [
+    assert later_records(tmp_path) == [
         {"phase": "run", "duration_excluded": 0.0},
         {"case": "vae", "duration_excluded": 2.0},
     ]
@@ -231,15 +322,14 @@ def excluded_after(directory, writer):
 
 
 def test_duration_excluded_is_only_in_the_records_of_phase_run(tmp_path, writer, clock):
-    writer.write({"started": True})
     for name in PHASES:
         writer.start_phase(name)
         with writer.excluded():
-            clock.now += 1.5
+            clock.advance(1.5)
         writer.write({"case": name})
 
     records = [record for record in read_records(tmp_path) if "duration_excluded" in record]
-    assert without_timestamp(records) == [
+    assert without_since_start(records) == [
         {"phase": "run", "duration_excluded": 0.0},
         {"case": "run", "duration_excluded": 1.5},
     ]
@@ -248,12 +338,12 @@ def test_duration_excluded_is_only_in_the_records_of_phase_run(tmp_path, writer,
 
 def test_duration_excluded_sums_the_blocks_and_not_the_time_between_them(tmp_path, writer, clock):
     writer.start_phase("run")
-    clock.now += 10.0
+    clock.advance(10.0)
     with writer.excluded():
-        clock.now += 1.0
-    clock.now += 10.0
+        clock.advance(1.0)
+    clock.advance(10.0)
     with writer.excluded():
-        clock.now += 2.0
+        clock.advance(2.0)
 
     assert excluded_after(tmp_path, writer) == 3.0
 
@@ -261,14 +351,14 @@ def test_duration_excluded_sums_the_blocks_and_not_the_time_between_them(tmp_pat
 def test_nested_excluded_blocks_count_once(tmp_path, writer, clock):
     writer.start_phase("run")
     with writer.excluded():
-        clock.now += 1.0
+        clock.advance(1.0)
         with writer.excluded():
-            clock.now += 2.0
-        clock.now += 4.0
+            clock.advance(2.0)
+        clock.advance(4.0)
     assert excluded_after(tmp_path, writer) == 7.0
 
     with writer.excluded():
-        clock.now += 8.0
+        clock.advance(8.0)
     assert excluded_after(tmp_path, writer) == 15.0
 
 
@@ -277,7 +367,7 @@ def test_excluded_block_that_raises_counts_and_passes_the_exception(tmp_path, wr
     for _ in range(2):
         with pytest.raises(KeyboardInterrupt):
             with writer.excluded():
-                clock.now += 1.0
+                clock.advance(1.0)
                 raise KeyboardInterrupt
 
     assert excluded_after(tmp_path, writer) == 2.0
@@ -285,10 +375,10 @@ def test_excluded_block_that_raises_counts_and_passes_the_exception(tmp_path, wr
 
 def test_excluded_outside_phase_run_adds_nothing_to_a_later_phase_run(tmp_path, writer, clock):
     with writer.excluded():
-        clock.now += 1.0
+        clock.advance(1.0)
     writer.start_phase("loading")
     with writer.excluded():
-        clock.now += 1.0
+        clock.advance(1.0)
     writer.start_phase("run")
 
     assert excluded_after(tmp_path, writer) == 0.0
@@ -297,7 +387,7 @@ def test_excluded_outside_phase_run_adds_nothing_to_a_later_phase_run(tmp_path, 
 def test_excluded_checks_the_phase_when_the_block_starts(tmp_path, writer, clock):
     with writer.excluded():
         writer.start_phase("run")
-        clock.now += 1.0
+        clock.advance(1.0)
 
     assert excluded_after(tmp_path, writer) == 0.0
 
@@ -305,10 +395,43 @@ def test_excluded_checks_the_phase_when_the_block_starts(tmp_path, writer, clock
 def test_start_of_phase_run_sets_duration_excluded_to_zero(tmp_path, writer, clock):
     writer.start_phase("run")
     with writer.excluded():
-        clock.now += 1.0
+        clock.advance(1.0)
     writer.start_phase("run")
 
-    assert without_timestamp(read_records(tmp_path))[-1] == {"phase": "run", "duration_excluded": 0.0}
+    assert later_records(tmp_path)[-1] == {"phase": "run", "duration_excluded": 0.0}
+
+
+# start_timer()
+
+
+@pytest.mark.parametrize("phase", OTHER_PHASES)
+def test_timer_gives_the_time_since_its_start(writer, clock, phase):
+    writer.start_phase(phase)
+    clock.advance(8.0)
+    elapsed = writer.start_timer()
+    clock.advance(1.0)
+    with writer.excluded():
+        clock.advance(2.0)
+
+    assert elapsed() == 3.0
+    clock.advance(4.0)
+    assert elapsed() == 7.0
+
+
+def test_timer_in_phase_run_does_not_count_the_excluded_blocks_after_its_start(writer, clock):
+    writer.start_phase("run")
+    with writer.excluded():
+        clock.advance(16.0)
+    outer = writer.start_timer()
+    clock.advance(1.0)
+    with writer.excluded():
+        clock.advance(2.0)
+    inner = writer.start_timer()
+    clock.advance(4.0)
+    with writer.excluded():
+        clock.advance(8.0)
+
+    assert (outer(), inner()) == (5.0, 4.0)
 
 
 # exception_texts()
@@ -428,6 +551,7 @@ def break_the_file():
     resource.setrlimit(resource.RLIMIT_FSIZE, (0, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
 
 writer = RankLogWriter(".", "A", 0)
+writer.write_started(8)
 """
 
 
@@ -462,6 +586,7 @@ BROKEN_STDERR = pytest.mark.parametrize("broken", [(), ("stderr",)], ids=["stder
     "fields, reason",
     [
         ("{'timestamp': 'x'}", "ValueError: .*timestamp"),
+        ("{'since_start': 1.0}", "ValueError: .*since_start"),
         ("{'duration_excluded': 1.0}", "ValueError: .*duration_excluded"),
         ("{'x': math.nan}", "ValueError: .*finite"),
         ("{'x': [math.inf]}", "ValueError: .*finite"),
@@ -479,7 +604,6 @@ circular = {{}}
 circular["x"] = circular
 def calling_function():
     writer.write({fields})
-writer.write({{"started": True}})
 calling_function()
 writer.write({{"finished": True}})
 """,
@@ -487,10 +611,41 @@ writer.write({{"finished": True}})
     )
 
     assert completed.returncode == 1
-    assert without_timestamp(read_records(tmp_path)) == [{"started": True}]
+    assert later_records(tmp_path) == []
     if not broken:
         # The reason, and then the stack with the code that called the writer.
         assert re.search(rf"{reason}(.|\n)*in calling_function\n", completed.stderr)
+
+
+@BROKEN_STDERR
+@pytest.mark.parametrize("call", ["write({'case': 'vae'})", "start_phase('run')"])
+def test_record_before_the_first_one_ends_the_process(tmp_path, call, broken):
+    completed = run_child(
+        tmp_path,
+        f"""
+other = RankLogWriter(".", "A", 1)
+def calling_function():
+    other.{call}
+calling_function()
+other.write_started(8)
+""",
+        broken,
+    )
+
+    assert completed.returncode == 1
+    assert read_records(tmp_path, "A_rank_1.jsonl") == []
+    if not broken:
+        assert re.search(r"ValueError: .*write_started(.|\n)*in calling_function\n", completed.stderr)
+
+
+@BROKEN_STDERR
+def test_second_first_record_ends_the_process(tmp_path, broken):
+    completed = run_child(tmp_path, "writer.write_started(8)\nwriter.write({'finished': True})", broken)
+
+    assert completed.returncode == 1
+    assert later_records(tmp_path) == []
+    if not broken:
+        assert re.search("ValueError: .*started", completed.stderr)
 
 
 @BROKEN_STDERR
@@ -504,7 +659,6 @@ def test_failed_write_of_the_file_ends_the_process(tmp_path, call, break_log, re
     completed = run_child(
         tmp_path,
         f"""
-writer.write({{"started": True}})
 sys.stdout.write("text without newline")
 {break_log}
 {call}
@@ -514,7 +668,7 @@ sys.stdout.write("text without newline")
 
     assert completed.returncode == 1
     assert completed.stdout == "text without newline"
-    assert without_timestamp(read_records(tmp_path)) == [{"started": True}]
+    assert later_records(tmp_path) == []
     if not broken:
         assert re.search(reason, completed.stderr)
 
@@ -609,7 +763,7 @@ except RuntimeError as e:
     )
 
     assert completed.returncode == 1
-    [record] = without_timestamp(read_records(tmp_path))
+    [record] = later_records(tmp_path)
     assert record.keys() == {"exception", "traceback"}
     assert record["exception"] == "RuntimeError: the message"
     assert record["traceback"].startswith("Traceback (most recent call last):\n")
@@ -631,7 +785,7 @@ def test_end_with_exception_gives_exit_code_1_for_each_base_exception(tmp_path, 
     completed = run_child(tmp_path, f"end_with_exception({exception}, writer)")
 
     assert completed.returncode == 1
-    [record] = read_records(tmp_path)
+    [record] = later_records(tmp_path)
     assert record["exception"].startswith(exception.split("(")[0] + ": ")
 
 
@@ -648,7 +802,7 @@ end_with_exception(Unprintable(), writer)
     )
 
     assert completed.returncode == 1
-    [record] = read_records(tmp_path)
+    [record] = later_records(tmp_path)
     assert record["exception"] == "Unprintable"
 
 
@@ -671,7 +825,7 @@ except Exception as e:
     )
 
     assert completed.returncode == 1
-    [record] = without_timestamp(read_records(tmp_path))
+    [record] = later_records(tmp_path)
     assert record.keys() == {"exception", "traceback"}
     assert record["exception"] == "Unformattable: the message"
     assert "in failing_function\n" in record["traceback"]
@@ -691,7 +845,7 @@ end_with_exception(ValueError("the message"), writer)
     )
 
     assert completed.returncode == 1
-    assert without_timestamp(read_records(tmp_path)) == [{"exception": "ValueError: the message"}]
+    assert later_records(tmp_path) == [{"exception": "ValueError: the message"}]
     assert completed.stderr == "ValueError: the message\n"
 
 
@@ -699,7 +853,7 @@ def test_end_with_exception_writes_the_record_with_a_broken_stderr(tmp_path):
     completed = run_child(tmp_path, "end_with_exception(ValueError('x'), writer)", ["stderr"])
 
     assert completed.returncode == 1
-    [record] = read_records(tmp_path)
+    [record] = later_records(tmp_path)
     assert record["exception"] == "ValueError: x"
 
 
@@ -709,7 +863,7 @@ def test_end_with_exception_without_an_open_writer(tmp_path, setup):
 
     assert completed.returncode == 1
     assert completed.stderr == "ValueError: the message\n"
-    assert read_records(tmp_path) == []
+    assert later_records(tmp_path) == []
 
 
 @BROKEN_STDERR

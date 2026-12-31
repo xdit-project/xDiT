@@ -102,6 +102,7 @@ class Rank:
         self.syncs = 0
         self.ended_with = []  # the arguments of end_with_exception()
         self.writer = RankLogWriter(self.config_dir, "A", 0)
+        self.writer.write_started(1)
         self.writer.start_phase("run")
         self.points = self.new_points()
         self.runs = []  # the arguments of runner.run()
@@ -138,11 +139,13 @@ class Rank:
         )
 
     def records(self):
-        """The records after `phase=run`, without the fields that each record has."""
+        """The records after `phase=run`, without the fields that each record has and without `duration`."""
         lines = (self.directory / "A_rank_0.jsonl").read_text(encoding="utf-8").splitlines()
-        records = [json.loads(line) for line in lines[1:]]
+        records = [json.loads(line) for line in lines[2:]]
         for record in records:
-            del record["timestamp"], record["duration_excluded"]
+            del record["since_start"], record["duration_excluded"]
+            # The tests of `duration` read it from the file.
+            record.pop("duration", None)
         return records
 
     def statuses(self):
@@ -173,6 +176,26 @@ def rank(tmp_path, monkeypatch):
     monkeypatch.setattr(rank_log, "end_rank", end_rank)
     yield rank
     rank.writer.close()
+
+
+@pytest.fixture
+def taking(rank, monkeypatch):
+    """`taking(seconds, function)`: a function that moves the clock of the writer by `seconds` and calls `function`.
+
+    Nothing else moves this clock.
+    """
+    now_ns = 0
+
+    def taking(seconds, function):
+        def timed(*args):
+            nonlocal now_ns
+            now_ns += round(seconds * 10**9)
+            return function(*args)
+
+        return timed
+
+    monkeypatch.setattr(rank_log, "time", types.SimpleNamespace(monotonic_ns=lambda: now_ns))
+    return taking
 
 
 def raising(error):
@@ -326,7 +349,7 @@ def test_order_of_the_contexts_and_the_synchronizations(rank, monkeypatch):
         "run",
         *("enter pause", "sync", "save_inputs", "open call a:1", "exit pause"),
         "call",
-        *("enter pause", "close call a:1", "sync", "save_outputs", "exit pause"),
+        *("enter pause", "sync", "close call a:1", "save_outputs", "exit pause"),
         "exit model",
         "close outside of the captured calls",
     ]
@@ -682,18 +705,7 @@ def test_problem_of_the_inputs_does_not_keep_the_exception(rank, monkeypatch, er
 
 
 @pytest.mark.parametrize("result, status", [(1, "DUMPED"), (object(), "UNSUPPORTED")], ids=["dumped", "unsupported"])
-def test_only_the_saves_count_for_duration_excluded(rank, monkeypatch, result, status):
-    now = 0.0
-
-    def taking(seconds, function):
-        def timed(*args):
-            nonlocal now
-            now += seconds
-            return function(*args)
-
-        return timed
-
-    monkeypatch.setattr(rank_log, "time", types.SimpleNamespace(monotonic=lambda: now))
+def test_only_the_saves_count_for_duration_excluded(rank, monkeypatch, taking, result, status):
     monkeypatch.setattr(device, "synchronize", taking(100.0, rank.synchronize))
     monkeypatch.setattr(device, "get_rng_states", taking(1.0, device.get_rng_states))
     monkeypatch.setattr(capture_module, "save_inputs", taking(2.0, capture_module.save_inputs))
@@ -702,8 +714,90 @@ def test_only_the_saves_count_for_duration_excluded(rank, monkeypatch, result, s
     rank.run(call_a, ["a"], a=Component(taking(1000.0, lambda x: result)))
 
     lines = (rank.directory / "A_rank_0.jsonl").read_text(encoding="utf-8").splitlines()
-    durations = {record.get("status"): record["duration_excluded"] for record in map(json.loads, lines)}
+    durations = {record.get("status"): record["duration_excluded"] for record in map(json.loads, lines[1:])}
     assert durations == {None: 0.0, "ABOUT_TO_START": 0.0, status: 7.0}
+
+
+# duration
+
+
+@pytest.fixture
+def slow_harness(rank, monkeypatch, taking):
+    """Give each step of the harness around a call its own time."""
+    monkeypatch.setattr(device, "synchronize", taking(100.0, rank.synchronize))
+    monkeypatch.setattr(device, "get_rng_states", taking(1.0, device.get_rng_states))
+    monkeypatch.setattr(capture_module, "save_inputs", taking(2.0, capture_module.save_inputs))
+    monkeypatch.setattr(capture_module, "save_outputs", taking(4.0, capture_module.save_outputs))
+    monkeypatch.setattr(rank.points, "open_audit_issues", taking(10.0, rank.points.open_audit_issues))
+    monkeypatch.setattr(rank.points, "close_audit_issues", taking(20.0, rank.points.close_audit_issues))
+    end_of_pause = taking(40.0, lambda: None)
+
+    @contextmanager
+    def pause_audit():
+        yield
+        end_of_pause()
+
+    monkeypatch.setattr(rank.points, "pause_audit", pause_audit)
+
+
+def durations(rank):
+    """Return `(status, call, duration)` for each record of a call. The duration is `None` if the key is missing."""
+    lines = (rank.directory / "A_rank_0.jsonl").read_text(encoding="utf-8").splitlines()
+    records = [json.loads(line) for line in lines]
+    assert not any("duration" in record for record in records if "call" not in record)
+    return [(record["status"], record["call"], record.get("duration")) for record in records if "call" in record]
+
+
+@pytest.mark.parametrize(
+    "problem, status",
+    [(None, "DUMPED"), ("inputs", "UNSUPPORTED"), ("outputs", "UNSUPPORTED"), ("audit", "UNSUPPORTED")],
+)
+def test_duration_has_only_the_call_and_the_synchronization_after_it(
+    rank, monkeypatch, taking, slow_harness, problem, status
+):
+    if problem == "inputs":
+        monkeypatch.setattr(capture_module, "save_inputs", save_that_raises(OSError("disk full")))
+
+    def body(x):
+        if problem == "audit":
+            rank.points.add_issue()
+        return object() if problem == "outputs" else x
+
+    rank.run(call_a, ["a"], a=Component(taking(1000.0, body)))
+
+    assert durations(rank) == [("ABOUT_TO_START", "a:1", None), (status, "a:1", 1100.0)]
+
+
+@pytest.mark.parametrize("failure", ["call", "synchronization"])
+def test_call_exception_has_no_duration_and_closes_the_audit_issues(rank, slow_harness, failure):
+    error = ValueError("broken")
+    if failure == "call":
+        component = Component(raising(error))
+    else:
+        component = Component()
+        rank.sync_errors = {2: error}
+
+    with pytest.raises(ValueError, match="broken"):
+        rank.run(call_a, ["a"], a=component)
+
+    assert durations(rank) == [("ABOUT_TO_START", "a:1", None), ("CALL_EXCEPTION", "a:1", None)]
+    # close_audit_issues() of the stand-in raises for an object that is not open.
+    assert rank.points.open_issues == []
+
+
+def test_duration_of_the_outer_call_does_not_have_the_saves_of_the_inner_call(rank, monkeypatch, taking):
+    # Only the saves and the components take time: the other work of the harness for the inner call is in the duration
+    # of the outer call only as a limitation (known_limitations.md: 75).
+    monkeypatch.setattr(capture_module, "save_inputs", taking(2.0, capture_module.save_inputs))
+    monkeypatch.setattr(capture_module, "save_outputs", taking(4.0, capture_module.save_outputs))
+    b = Component(taking(3000.0, lambda x: x))
+
+    rank.run(call_a, ["a", "b"], a=Component(taking(1000.0, lambda x: b(x))), b=b)
+
+    assert [item for item in durations(rank) if item[0] == "DUMPED"] == [
+        ("DUMPED", "b:1", 3000.0),
+        ("DUMPED", "a:1", 4000.0),
+    ]
 
 
 @pytest.mark.parametrize("status", ["DUMPED", "UNSUPPORTED", "CALL_EXCEPTION"])

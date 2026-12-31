@@ -25,7 +25,7 @@ from harness.data_files import (
 )
 from harness.extension_points import ExtensionPoints
 from harness.names import data_file_name
-from harness.rank_log import Problem, RankLogWriter, end_with_exception, exception_texts, problem_fields
+from harness.rank_log import RankLogWriter, end_with_exception, exception_texts, problem_fields
 
 
 def replay_phase(
@@ -160,16 +160,18 @@ class _Replayer:
         if returned is None:
             return
 
+        result, duration = returned
         if kind is _REPLAY_OF_A:
-            self._write(replay, "REPLAYED", file_field, data.warnings)
+            self._write(replay, "REPLAYED", {"duration": duration, **file_field}, data.warnings)
             self._settle(replay)
             return
-        [result] = returned
         differences = compare_outputs(data.expected, result)
         if differences:
-            self._write(replay, "FIDELITY_FAILED", {"reason": "; ".join(differences)}, data.warnings)
+            self._write(
+                replay, "FIDELITY_FAILED", {"duration": duration, "reason": "; ".join(differences)}, data.warnings
+            )
         else:
-            self._write(replay, "FIDELITY_PASSED", {}, data.warnings)
+            self._write(replay, "FIDELITY_PASSED", {"duration": duration}, data.warnings)
 
     def _read(self, replay: _Replay) -> _Data | None:
         """Do step 2. Return `None` after a failure status."""
@@ -186,24 +188,24 @@ class _Replayer:
             read = read_inputs(inputs_path)
             expected = None if expected_path is None else read_outputs(expected_path)
         except Exception as e:
-            failure = (replay.kind.read_failed_status, exception_texts(e))
+            failure = (replay.kind.read_failed_status, problem_fields(exception_texts(e)))
         if failure is None:
             args, kwargs = read.args, read.kwargs
             if replay.kind is _REPLAY_OF_A:
                 try:
                     args, kwargs = self._points.cast_inputs_of_a(read.args, read.kwargs)
                 except Exception as e:
-                    failure = ("REPLAY_CAST_FAILED", exception_texts(e))
+                    failure = ("REPLAY_CAST_FAILED", problem_fields(exception_texts(e)))
         if failure is not None:
             self._write_failure(replay, *failure, warnings=[])
             self._settle_after_failure(replay)
             return None
         return _Data(args, kwargs, read.rng_states, expected, alignment_warnings(read, args, kwargs))
 
-    def _call(self, replay: _Replay, data: _Data, replay_file: str | None) -> tuple[object] | None:
+    def _call(self, replay: _Replay, data: _Data, replay_file: str | None) -> tuple[object, float] | None:
         """Do step 4, and save the result to `replay_file` if it is not `None`.
 
-        Return a tuple with the result, which can itself be `None`. Return `None` after a failure status.
+        Return the result and the duration of the call (requirements_RL.md: RL75), or `None` after a failure status.
         """
         target = self._tracker.replay_target(replay.case_id)
         saved = device.get_rng_states()
@@ -213,10 +215,13 @@ class _Replayer:
             problem = None
             issues = self._points.open_audit_issues(str(replay))
             try:
-                # Only the call: the audit of B must not see the operations of the harness (requirements_IB.md: IB30).
+                # Only the call and its timer: the audit of B must not see the operations of the harness
+                # (requirements_IB.md: IB30).
                 with self._points.model_execution_context():
+                    elapsed = self._writer.start_timer()
                     result = target(*data.args, **data.kwargs)
                 device.synchronize()
+                duration = elapsed()
             except Exception as e:
                 problem = exception_texts(e)
             finally:
@@ -224,12 +229,12 @@ class _Replayer:
             problem = issues.combine(problem)
 
             if problem is not None:
-                failure = (replay.kind.exception_status, problem)
+                failure = (replay.kind.exception_status, problem_fields(problem))
             elif replay_file is not None:
                 try:
                     save_outputs(self._path(replay_file), result)
                 except Exception as e:
-                    failure = ("REPLAY_WRITE_FAILED", exception_texts(e))
+                    failure = ("REPLAY_WRITE_FAILED", {"duration": duration, **problem_fields(exception_texts(e))})
             if failure is not None:
                 # Before the restore of the states, so that a broken device ends the rank before its next use.
                 self._write_failure(replay, *failure, data.warnings)
@@ -238,7 +243,7 @@ class _Replayer:
         if failure is not None:
             self._settle_after_failure(replay)
             return None
-        return (result,)
+        return result, duration
 
     def _synchronize_ranks(self, replay: _Replay, step: int) -> None:
         """Do step 3 or step 5: synchronize the device and wait for the other ranks."""
@@ -250,9 +255,9 @@ class _Replayer:
             end_with_exception(e, self._writer)
         torch.distributed.barrier()
 
-    def _write_failure(self, replay: _Replay, status: str, problem: Problem, warnings: list[str]) -> None:
+    def _write_failure(self, replay: _Replay, status: str, fields: dict[str, object], warnings: list[str]) -> None:
         """Write a failure status, and end the rank if the device is not usable after it (RL65.2)."""
-        self._write(replay, status, problem_fields(problem), warnings)
+        self._write(replay, status, fields, warnings)
         # After the record, because this can hang on a broken device.
         try:
             device.synchronize()

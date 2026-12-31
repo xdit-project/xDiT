@@ -29,6 +29,16 @@ On Wan2.2 I2V with 8 Ulysses ranks, the harness captures and replays all selecte
 4. One fidelity check can take ten times longer than a similar one, without a known cause.
 5. Four cases at 5 steps need about 36 GB of disk space.
 
+## wan22-m2-harness-run.md
+
+On Wan2.2 I2V with 8 Ulysses ranks, the harness runs B in fp32 after A: all fidelity checks pass, and all inputs of A replay.
+
+1. The rank program of B needs no xDiT change for this configuration.
+2. The default deadlines of B have a large reserve for this configuration.
+3. One call can take more than two times longer than a similar one, without a known cause.
+4. Four cases at 5 steps need about 113 GB of disk space for A and B, partly estimated.
+5. B deletes all its dumped files and keeps its replay files.
+
 ## ltx2-scheduler-deepcopy.md
 
 The diffusers LTX-2 pipelines of the xDiT LTX-2.x runners deep-copy the scheduler in each call and step the copy.

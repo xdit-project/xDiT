@@ -8,13 +8,17 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+import os
 import sys
 import types
 from typing import TYPE_CHECKING, Any
 
 from harness.extension_points import ExtensionPoints
+from harness.names import rank_log_name
 from harness.rank_input import RankInput
+from harness.rank_log_reader import read_records
 from harness.reference_dtype import cast_target, read_reference
+from harness.replay_lists import ListsOfA, calls_not_found, calls_of_a
 
 
 if TYPE_CHECKING:
@@ -88,6 +92,55 @@ class InstanceB(ExtensionPoints):
                     f"B cannot cast the tensor {node.path()} of the dtype {dtype} to the reference dtype {reference}: "
                     f"{type(e).__name__}: {e}"
                 ) from e
+
+    def after_run_shared(self, rank: int) -> tuple[tuple[list[str], list[str]], list[tuple[str, str]]]:
+        """Return `((dumped_call_ids, mismatched_call_ids), dumped_pairs)` from the log of rank `rank` of A.
+
+        Raises the exceptions of `read_records()`, and `ValueError` if a DUMPED or CASE_CALLS_MISMATCH record has no
+        `call` or `case` of the type `str`, or if two DUMPED records have the same call.
+        """
+        path = os.path.join(self._rank_input.config_dir, rank_log_name("A", rank))
+        case_of_dumped: dict[str, str] = {}
+        mismatched: list[str] = []
+        for record in read_records(path):
+            status = record.get("status")
+            if status not in ("DUMPED", "CASE_CALLS_MISMATCH"):
+                continue
+            call_id, case_id = record.get("call"), record.get("case")
+            if not isinstance(call_id, str) or not isinstance(case_id, str):
+                raise ValueError(f"{path}: `call` and `case` of a {status} record must be strings: {record!r}")
+            if status == "CASE_CALLS_MISMATCH":
+                mismatched.append(call_id)
+            elif call_id in case_of_dumped:
+                raise ValueError(f"{path}: the call {call_id!r} has more than one DUMPED record")
+            else:
+                case_of_dumped[call_id] = case_id
+        # The cases stay out of the gather, because only this rank uses them (instance_a_6_4.md: 6.4.1.1).
+        return (list(case_of_dumped), mismatched), list(case_of_dumped.items())
+
+    def lists_of_a(
+        self,
+        final_replay_list: list[str],
+        gathered_shared: list[tuple[list[str], list[str]]],
+        local_state: list[tuple[str, str]],
+        recorded_calls: set[str],
+        case_level_cases: set[str],
+    ) -> ListsOfA:
+        calls, not_appropriate = calls_of_a(final_replay_list, gathered_shared)
+        return ListsOfA(calls, not_appropriate, calls_not_found(local_state, recorded_calls, case_level_cases))
+
+    def dumped_call_settled(self, call_id: str, paths: tuple[str, ...]) -> None:
+        """Delete the files of `paths`. A file that does not exist gives only a warning on stderr.
+
+        Another `OSError` leaves the method, and the files after the failed one stay.
+        """
+        for path in paths:
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                # The purpose of the deletion is met, but only a defect or another program can have removed the file
+                # (instance_b_new.md: 8.1).
+                print(f"warning: a data file of the call {call_id} does not exist: {path}", file=sys.stderr)
 
 
 def _block_vendor_packages() -> None:

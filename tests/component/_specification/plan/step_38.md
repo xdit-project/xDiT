@@ -12,7 +12,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 4. **Authoritative references.**
    1. Requirements: [requirements_RL.md](../requirements_RL.md): RL80, RL120; [requirements_IB.md](../requirements_IB.md): IB10.6; [requirements_HLS.md](../requirements_HLS.md): HLS17.20, HLS17.26-HLS17.27.
    2. Up-to-date specification: instance_a_2_3.md: 2.3, [instance_a_2_4.md](../instance_a_2_4.md): 2.4.1-2.4.3, [instance_a_5_8.md](../instance_a_5_8.md): 5.8.1.4, [instance_a_6_1.md](../instance_a_6_1.md): 6.1, [instance_a_6_4.md](../instance_a_6_4.md): 6.4, [files_new_4.md](../files_new_4.md): 4, [instance_b_new.md](../instance_b_new.md): 8; [index.md](../index.md): 3.4.2.2.
-   3. Handover notes: [su_instance_b.md](../../su_instance_b.md): 8, 12, 13.6-13.7.
+   3. Handover notes: [su_instance_b.md](../../su_instance_b.md): 12, 13.6-13.7.
    4. Gate locations: E36.1-E36.3 ([step_36.md](step_36.md): 6); E01.1, E01.2 (Step 01).
    5. Design basis: none.
 5. **Answers to single-step questions.**

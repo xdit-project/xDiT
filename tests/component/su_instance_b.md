@@ -23,8 +23,7 @@ the cast of RL100.2), RL120, [requirements_FD.md](_specification/requirements_FD
 6. instance_b.md: 2.4.4: the case state records the warnings of the dtype audit. IB30: B only prints them. That they
    are not recorded is a limitation of version 1.
 7. instance_b.md: 5 (NOT_REACHED_IN_B): IB10.6, [requirements_PM.md](_specification/requirements_PM.md): PM40.4 and item: 12.
-8. Add RL120 (B deletes the data files of a DUMPED call after a settled status) and [requirements_TD.md](_specification/requirements_TD.md): TD150 (the launcher deletes the
-   remaining ones).
+8. Add [requirements_TD.md](_specification/requirements_TD.md): TD150 (the launcher deletes the data files of the DUMPED calls of B that remain after B ends).
 9. (Empty.)
 10. Verify every code link again at xDiT commit `cfaab4d`. Use the statuses of [requirements_HLS.md](_specification/requirements_HLS.md): HLS17 and the terms of [index.md](_specification/index.md): 3.
 11. (Empty.)

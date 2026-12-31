@@ -63,9 +63,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       permission of its own, after the files of the failed B are out of the configuration directory (harness_tests.md: 7.3.1).
    5. The milestone is not passed until one run meets all criteria of item: 5.
 8. **Answers to single-step questions.**
-   1. Q41.1: not answered (asked in Step 36).
-   2. Q41.2: not answered (asked in Step 36).
-   3. Q41.3: not answered (asked in Step 36).
-   4. Q41.4: not answered (asked in Step 36).
-   5. Q41.5: not answered (asked in Step 36).
-   6. Q41.6: not answered (asked in Step 36).
+   1. Q41.1: M2 uses the configuration directory of M1. If a new run of A is necessary, the user or the agent deletes this directory first (harness_tests.md: 7.3.1; User's decision).
+   2. Q41.2: Yes, 10 minutes, and 13 minutes for the outer `timeout`, or the longer limit of harness_tests.md: 7.3.3 if the grace period is longer than 40 seconds (harness_tests.md: 7.3.2-7.3.3; User's decision).
+   3. Q41.3: No ([future_work/index_new.md](../future_work/index_new.md): 8 gives the risk of the option; User's decision).
+   4. Q41.4: Yes: `float32`, `sdpa_efficient` and no cross-attention backend (harness_tests.md: 7.3.4.4; User's decision).
+   5. Q41.5: The duration of each phase on each rank of B, for the phases with a deadline of TD100.2 against this deadline. For phase=run, the last `duration_excluded` is subtracted before the comparison ([requirements_RL.md](../requirements_RL.md): RL70). Also the longest capture, the longest fidelity check and the longest replay of a call; the number of the calls and their statuses on each rank; the size of the data files; and the proof that B deleted the files of its DUMPED records (RL120). No memory values (User's decision).
+   6. Q41.6: No. M2 succeeds only if each rank of B has the 10 calls of M1 and each of them has the statuses ABOUT_TO_START, DUMPED, PRE_FIDELITY, FIDELITY_PASSED, PRE_REPLAY and REPLAYED, in this order. For a missing call, another sequence or a case-level status, item: 7 applies (User's decision).

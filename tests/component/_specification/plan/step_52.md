@@ -173,10 +173,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
    6. **E52.6: the polling interval.**
       1. Undefined:
          1. The time between two reads of the rank logs. The launcher detects a missed deadline at most one interval
-            late.
+            late, plus the time that it needs to read and to process all rank logs (files_new.md: 4.1.3).
          2. Where the value lives: a constant of the launcher, or a field of the launcher input (E52.1).
          3. How the tests of the harness get a short value: the hang scenarios of Steps 58 and 59, and those of
-            Step 79 through pytest. Each test of a missed deadline waits up to one interval.
+            Step 79 through pytest. Each test of a missed deadline waits up to one interval and the time of one read of all rank logs.
       2. Fixed by the sources: the launcher "periodically reads these files" (TD110). The constant `_POLL_INTERVAL`
          of the prototype ([terminal.py:46](../../_prototypes/pytest_integration/terminal.py#L46-L46)) is the
          interval of the terminal loop, not of the rank logs.

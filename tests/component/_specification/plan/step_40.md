@@ -25,7 +25,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       Q29.1-Q29.8 are in step_29.md: 5.
    5. Design basis: none.
 5. **Answers to single-step questions.**
-   1. Q40.1: not answered (asked in Step 36).
+   1. Q40.1: Yes. Step 40 gives the first block and the first input of the fake runner the content of harness_tests.md: 6.1-6.2. The reference dtype of the test is `float32`. The test sees the two casts because each call of B reaches REPLAYED and the outputs of the first block in the files of the field `file=` are `float32` (harness_tests.md: 6.3; User's decision).
 6. **Scope and key invariants.**
    1. The test starts torchrun directly, with the command builder of Step 29 and the code of E23.6.2.3 (Step 29)
       that runs torchrun with a time limit (item: 6.6).

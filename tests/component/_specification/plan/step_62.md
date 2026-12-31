@@ -166,7 +166,10 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
             instance without a `world_size` value in the log of rank 0 "has no records";
          2. the set "all rank log files" of the pass-record condition for an instance without a usable N, for example
             an instance B that did not start (TD115), and for a configuration directory that holds rank logs but no
-            log of rank 0.
+            log of rank 0;
+         3. what the session fixture does when the read of the rank logs of one configuration raises (`OSError` or
+            `ValueError`, [files_new.md](../files_new.md): 4.1.2, 5.4.2): an error for all cases of the session, or only for the cases of
+            this configuration.
       2. Fixed by the sources:
          1. Without `--xdit_allow_rerun`, the session is always a fresh run (PI40, PI60.2.1).
          2. With the option, the fixture inspects the rank logs of the configurations of the cases to run. If no
@@ -176,7 +179,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_5_test_definition.md](
          3. One mode applies to the whole session (PI60.2; [index.md](../index.md): 3.6.1).
          4. For the pytest part, N of an instance is the `world_size` value in the log of rank 0 (HL120).
          5. One reader of the rank logs serves the launcher, the pytest part and `InstanceB`
-            ([files_new.md](../files_new.md): 4). E36.3 gives its rule for a file that does not
+            (files_new.md: 4). E36.3 gives its rule for a file that does not
             exist, and E36.5 gives the rule for N.
       3. Candidate owning file: [pytest_integration.md](../pytest_integration.md) (candidate; the user decides).
       4. Used by: Steps 74, 78.

@@ -16,17 +16,17 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    4. Gate locations: E36.1-E36.3 ([step_36.md](step_36.md): 6); E01.1, E01.2 (Step 01).
    5. Design basis: none.
 5. **Answers to single-step questions.**
-   1. Q38.1: not answered (asked in Step 36).
-   2. Q38.2: not answered (asked in Step 36).
+   1. Q38.1: If the file does not exist, the method prints a warning to stderr and continues. Another `OSError` leaves the method and ends the rank (instance_b_new.md: 8; User's decision).
+   2. Q38.2: `ValueError` in each of these cases, also for a CASE_CALLS_MISMATCH record whose `call` or `case` is absent or not a `str` (instance_a_6_4.md: 6.4.1.1; User's decision).
 6. **Scope and key invariants.**
    1. `after_run_shared(rank)` (instance_a_6_4.md: 6.4.1):
       1. It reads the rank log of rank `rank` of A one time, with the read of a whole file of Step 37. The path
          is `config_dir` joined with `rank_log_name("A", rank)` of Step 02.
-      2. From the records with `record.get("status") == "DUMPED"`, it makes the list of the pairs
-         `(record["call"], record["case"])` in file order. It validates that `"call"` and `"case"` are `str` and
-         that no call identifier comes two times. Q38.2 gives the exception.
-      3. It collects the call identifiers of the records with
-         `record.get("status") == "CASE_CALLS_MISMATCH"`, and raises `ValueError` if `"call"` is absent or not a `str`.
+      2. It takes the records whose `record.get("status")` is `"DUMPED"` or `"CASE_CALLS_MISMATCH"`. First it validates
+         that `"call"` and `"case"` of each of them exist and are `str`. Q38.2 gives the exception.
+      3. From the DUMPED records, it makes the list of the pairs `(record["call"], record["case"])` in file order, and
+         validates that no call identifier comes two times (Q38.2). From the CASE_CALLS_MISMATCH records, it collects
+         the call identifiers.
       4. It returns `((dumped_call_ids, mismatched_call_ids), dumped_pairs)`. The first item goes into the gather
          of RL80, so pickle must be able to save it (instance_a_2_4.md: 2.4.1). The second
          item stays on the rank.
@@ -43,7 +43,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       deletion.
    4. `instance_b.py` still imports no torch and no xfuser at module level.
    5. The step does not implement: the places that call these methods (Steps 26 and 27), and the deletion of
-      TD150 ([requirements_TD.md](../requirements_TD.md)) by the launcher (Step 57).
+      [requirements_TD.md](../requirements_TD.md): TD150 by the launcher (Step 57).
 7. **Estimated production code lines.** About 70.
 8. **Required tests.**
    1. `after_run_shared()` on rank logs of A that the test writes with the writer of Step 15 and the append helper
@@ -53,7 +53,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          second item (su_instance_b.md: 12.4);
       3. a log with a truncated line and with records of the launcher after it;
       4. a log that the launcher created, with `started=false` only: three empty lists;
-      5. two DUMPED records with one call identifier, and a `call` that is not a `str`: the exception of Q38.2; a CASE_CALLS_MISMATCH record whose `call` is absent, a list or an `int`: `ValueError`;
+      5. two DUMPED records with one call identifier; for each of the two statuses, a record with a wrong `call` and a correct `case`, and the reverse, where a wrong value is absent, a list or an `int`: the exception of Q38.2 for each of these logs;
       6. a file that does not exist: the read raises;
       7. `pickle.loads(pickle.dumps(shared_value))` is equal to `shared_value`.
    2. `lists_of_a()`: one example with a call that a rank of A did not dump, a call that a rank of A marked with

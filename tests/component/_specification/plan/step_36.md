@@ -56,7 +56,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          2. A fragment that is a complete JSON object without its `\n`: is it a record after the launcher
             terminated it?
          3. A read of a whole file whose last line has no `\n`, by the pytest part and by `InstanceB`: does the
-            reader skip the line, or raise? The sources give the rule for the launcher only. Steps 40 and 41 run B
+            reader skip the line, or raise? Steps 40 and 41 run B
             on rank logs of A that no launcher processed.
          4. A file with more than one line that is not a valid record.
       3. Candidate owning file (candidate; the user decides): `files_new.md`.
@@ -161,8 +161,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          the rank ([instance_a_2_4.md](../instance_a_2_4.md): 2.4.2), and the launcher deletes the files that
          remain after B ends (TD150).
       2. **Q38.2.** Which exception type does `after_run_shared()` raise for a DUMPED record whose `call` or `case` is
-         not a `str`? Does it raise `ValueError` for two DUMPED records with the same call identifier? Evidence:
-         instance_a_6_4.md: 6.4.1.1 says only "validates". Answered by the sources for
+         not a `str`? Does it raise `ValueError` for two DUMPED records with the same call identifier? Answered by the sources for
          `calls_not_found()` only: that function validates the same list for unique call identifiers with
          `ValueError` (instance_a_6_4.md: 6.4.2.2;
          [su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 10). The question asks only the
@@ -185,7 +184,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
          (Step 46) holds the content of the fake runner that the later tests need.
    5. Step 41:
       1. **Q41.1.** Does M2 use the configuration directory of M1, which stays (the answer to Q31.2)? If M2 needs a new run of A, what happens to this directory before the run, because the driver fails if it exists (harness_tests.md: 7.3.1)? Evidence: B replays the inputs of A, so it needs the rank
-         logs and the data files of a complete run of A (RL80, RL100). harness_tests.md: 4.4.2 and 7.3.1 answer the first
+         logs and the data files of a complete run of A (RL80, RL100). harness_tests.md: 4.4.2, 7.3.1 answer the first
          part: B uses the configuration directory of A, which must exist, and the files of a failed run of B are moved out of it. The definition of M2 in
          [plan_step_spike_milestone.md](../plan_step_spike_milestone.md): 3.5.5.2 does not name the run of A that gives them.
       2. **Q41.2.** Is the time limit of a run of the driver, 10 minutes (harness_tests.md: 7.3.2, which names no instance), also correct for the run of B? Evidence: the deadlines of TD100.2 are values of the
@@ -218,12 +217,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
 
    | Entity | Defined in (file, section) |
    |---|---|
-   | E36.1 | |
-   | E36.2 | |
-   | E36.3 | |
-   | E36.4 | |
-   | E36.5 | |
-   | E36.6 | |
+   | E36.1 API of the reader | files_new.md: 4 (introduction), 4.1; instance_a_2_5.md: 2.5.2 for `record_time()`; instance_a_2_3.md: 2.3 for the modules |
+   | E36.2 Truncated-line rule | files_new.md: 4.2 |
+   | E36.3 Rule for a rank log that does not exist | files_new.md: 4.3, 5.4 |
+   | E36.4 Append helper | files_new.md: 4 (introduction), 4.4 |
+   | E36.5 Record model | files_new.md: 5 |
+   | E36.6 Additions for B to the shared code | harness_tests.md: 7.1.4-7.1.5 |
 
 7. **Pass criteria.**
    1. Each row of the table of item: 6 has a location, and the text at that location answers each question of the

@@ -30,7 +30,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
       torchrun, or the missed deadline for which the launcher stopped the instance).
    3. **Ranks.** The step works on the rank logs of the ranks 0 to N-1 and does not infer the ranks from the files
       that exist (HL120, RL10).
-   4. **World sizes (RL10).** The `world_size` value of each `started=true` record is equal to N, also of such a record in `invalid_records` (files_new.md: 5.3.1.3). A different value
+   4. **World sizes (RL10).** The `world_size` value of each `started=true` record is an `int` that is equal to N, also of such a record in `invalid_records` (files_new.md: 5.3.1.3, 5.3.1.5). The step also compares the type, because `True == 1` and `1.0 == 1` in Python. A different value
       is a harness defect, and the launcher exits with a nonzero code (TD140). The location of E52.5 says which of
       the next items still run after this defect.
    5. **Missing rank logs and `started=false` (RL10).** The step creates the rank log of each rank 0 to N-1 that
@@ -77,7 +77,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_4_launcher.md](stage_4
        (Step 58); the texts of the reasons (Steps 56 and 58 with E52.9).
 7. **Estimated production code lines.** About 120.
 8. **Required tests.** The tests build rank logs with the writer of Step 15 and the append helper of Step 37.
-   1. RL10: a `world_size` that differs from N is a defect, also in a second `started=true` record; a log with `started=false` and then `started=true` gets no second `started=false`; a missing rank log is created with `started=false
+   1. RL10: a `world_size` that differs from N is a defect, also in a second `started=true` record; with N = 1, the values `true`, `1.0` and `null` and an absent key are defects; a log with `started=false` and then `started=true` gets no second `started=false`; a missing rank log is created with `started=false
       world_size=<N>`; a rank log without `started=true` gets the record; an incomplete last line stays, and the
       records of the launcher are readable with the reader of Step 37; a DUMPED record without its `\n` counts, so its call gets no CRASHED.
    2. TD120.1: one rank with UNSUPPORTED; two ranks with different reasons (the reason of the lowest rank counts);

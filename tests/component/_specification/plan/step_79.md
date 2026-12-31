@@ -55,7 +55,9 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    8. **Crash and hang in phase=cleanup** (RL125; su_harness_tests_new_file.md: 15; su_statuses.md: 9): each case of the configuration gets the warning of PM85
       and no outcome from the crash, so a case that passes without the fault still passes.
    9. **Warnings in a rerun and with failed cases** (su_harness_tests_new_file.md: 20; su_statuses.md: 10): after a scenario of item: 6.6, 6.7 or 6.8, a session with
-      `--xdit_allow_rerun` gives the warning of PM85 again, for cases that fail and for cases that are skipped.
+      `--xdit_allow_rerun` gives the warning of PM85 again, for cases that fail and for cases that are skipped. After item: 6.8,
+      this session must be a rerun, so one case fails its tolerances in the first session. If all cases had a pass
+      record, [requirements_PI.md](../requirements_PI.md): PI60.2.2 would select a fresh run.
    10. **Warnings of a call** (PM90, FD30.6; su_harness_tests_new_file.md: 21.6; su_statuses.md: 11): a call with a text in a `warnings=` field gives one pytest warning with the call
        identifier, the instance, the ranks and the text. The warning text comes from a call of the fake runner
        whose inputs share memory as FD30.5 describes, if the fake runner of Step 47 has such a call. Otherwise the
@@ -72,7 +74,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_7_pytest_integration.m
    14. Not in this step: the records of single ranks in these scenarios (Steps 48 and 49); the launcher in these
        scenarios (Steps 59 and 60); every permutation of logged statuses (HL140, Step 68), unless the location of
        E46.3 (Step 46) puts a part of them into a pytest session and gives that part to this step.
-   15. **Audit issues outside of the captured calls** (PM95, IB35.5): a fresh run without a fault gives no warning of PM95. Then the test appends the record `audit_issues=` ([files_new.md](../files_new.md): 2.5) to the log of one rank of B, and starts a session with `--xdit_allow_rerun`. This session must be a rerun, because a fresh run deletes the prepared log. Thus one case fails its tolerances in the first session: if all cases had a pass record, [requirements_PI.md](../requirements_PI.md): PI60.2.2 would select a fresh run. Each case of the configuration gets one warning with the instance, the rank and the text of the record, and keeps the outcome that it has without the record: failed for this case, and for each other case skipped, or passed if `--xdit_no_cache_passed` is set in both sessions. Reason for the prepared record: the fault injection of Step 47 acts in the fake runner and not in the code of the audit.
+   15. **Audit issues outside of the captured calls** (PM95, IB35.5): a fresh run without a fault gives no warning of PM95. Then the test inserts the record `audit_issues=` ([files_new.md](../files_new.md): 2.5) with `timestamp` and `duration_excluded` into the log of one rank of B, directly before the record `phase=after_run`, where a rank writes it, and starts a session with `--xdit_allow_rerun`. This session must be a rerun, because a fresh run deletes the prepared log. Thus one case fails its tolerances in the first session: if all cases had a pass record, PI60.2.2 would select a fresh run. Each case of the configuration gets one warning with the instance, the rank and the text of the record, and keeps the outcome that it has without the record: failed for this case, and for each other case skipped, or passed if `--xdit_no_cache_passed` is set in both sessions. Reason for the prepared record: the fault injection of Step 47 acts in the fake runner and not in the code of the audit.
 7. **Estimated production code lines.** 0. The step is test code, about 350-500 lines.
 8. **Required tests.** The tests of item: 6.4-6.13, 6.15.
 9. **Verification command and reviewer checklist.**

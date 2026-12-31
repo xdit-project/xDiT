@@ -107,3 +107,10 @@ From one random-number state, `torch.rand()` and `torch.randn()` on the CPU give
 2. The largest difference can be far above the rounding error of the dtype.
 3. A fake component draws in one fixed dtype and then casts the noise.
 4. A replay in the same dtype gives the same noise.
+
+## linear-replay-dtypes.md
+
+CPU `Linear(3, 3)` without autocast raises for mixed `bfloat16` and `float32` inputs and parameters, but runs in either matching dtype.
+
+1. Omitting one of the two casts stops the forward pass.
+2. Omitting both casts needs an output dtype check to detect it.

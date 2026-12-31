@@ -17,8 +17,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    5. Design basis: none.
 5. **Answers to single-step questions.**
    1. Q39.1: such a container is a copy, except for an empty `tuple`, because the cast uses `rebuild_inputs()` (instance_a_5_3.md: 5.3.5.3.2; answered by Step 17).
-   2. Q39.2: not answered (asked in Step 36).
-   3. Q39.3: not answered (asked in Step 36).
+   2. Q39.2: Yes, for both parts (instance_b_new.md: 7.3; User's decision).
+   3. Q39.3: No. The method casts no complex tensor, so it needs no code for the conj bit (instance_b_new.md: 7.4; User's decision).
 6. **Scope and key invariants.**
    1. Contract (instance_a_2_4.md: 2.4.1):
       1. the method does not mutate `args`, `kwargs` or the objects in them;

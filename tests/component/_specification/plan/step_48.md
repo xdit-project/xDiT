@@ -33,7 +33,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_3_rank_hardening.md](s
    3. When one rank exits with a nonzero code, torchrun stops the other ranks
       (instance_a_2_7.md: 2.7.4). Thus a test of an end of a rank asserts the rank log of
       the rank that ends, and requires no record in the logs of the other ranks.
-   4. A test asserts the records of the rank logs, which it reads with the reader of Step 37, and the exit code of
+   4. A test asserts the records of the rank logs, which it reads with `read_records()` of Step 37 ([files_new.md](../files_new.md): 4.1), and the exit code of
       torchrun. It does not compute an expected value with the logic of the implementation. torchrun ends with 1 for each failed rank ([torchrun-rank-exit-code.md](../_facts/torchrun-rank-exit-code.md): fact 1), so a test
       through torchrun cannot check the exit code 1 of a rank (instance_a_2_7.md: 2.7.3). The tests of Step 28, which start a rank directly, check it.
    5. A scenario that a test of Steps 25-28 proves in one process is not a part of this step. This step proves

@@ -113,6 +113,7 @@ To add facts, first read and follow `_rules.md`.
 - inference-mode-off-grad.md — `inference_mode(False)` enables gradients inside `no_grad()`, autograd graph from a weight cast, normal weight cast in inference mode, test that must check `is_inference()`
 - dtensor-param-marker.md — `isinstance(weight, Parameter)` passes for an unwrapped DTensor copy, `_is_param`, test of a split weight cast, wrong `requires_grad`
 - noise-depends-on-dtype.md — `rand` or `randn` with one seed differs between bf16 and fp32, unexpected deviation of B from A after the RNG state is restored, noise in a fake component
+- linear-replay-dtypes.md — CPU Linear replay, mixed bfloat16 and float32 raise, output dtype detects two missing casts
 
 ## [interception](topics/interception.md) — Capture, count, copy and pickle objects
 

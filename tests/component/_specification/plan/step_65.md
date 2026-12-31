@@ -194,7 +194,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
             failed deletion gives. A failed append gives the "inconsistent pass record" failure of PI30 in the next
             rerun only if some, but not all, of the rank logs then have a readable pass record;
          3. which files are "their data files" (PI30): the files that the records of the case name (the two lists of
-            `files=` of the DUMPED records of A, and `file=` of the REPLAYED records of B), or each data file of the
+            `files=` of the DUMPED records of A, and `file=` of the REPLAYED records of B; the data of E65.7 then also have the
+            basename of the inputs file), or each data file of the
             calls of the case in the configuration directory.
       2. Fixed by the sources: the rule and its two texts (PI30, PM30.2, PM40.3); the harness appends the record to
          each rank log (PI30), and each record has the timestamp and `case=` ([requirements_RL.md](../requirements_RL.md): RL10). RL10 states "only appends" for
@@ -236,13 +237,12 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
        5. User decisions: none.
 4. **Single-step questions.**
    1. Step 66:
-      1. **Q66.1.** Does the aggregate check the rules of HLS30 in the pytest part, and which outcome does a record
-         that breaks them give? Evidence: HLS30 calls three field combinations an error and gives no outcome. PM40.1
-         names only the sequences that HLS17 permits. A record with `call=` and without `case=` names no case. The
-         writer does not check HLS30, and "The tests of the harness check the records"
-         (instance_a_2_5.md: 2.5.5). The fold of Step 37 puts such a record into `invalid_records` (files_new.md: 5.3.1), with each
-         later record with `started` and each record in which a field has a wrong JSON type. The harness never ignores these records (User's decision);
-         this question is about the outcome, also for a record that names no case.
+      1. **Q66.1.** Which outcome and which message result from each record in `invalid_records`
+         (files_new.md: 5.3.1), also from a record that names no case, and for a case that a rerun skips? Step 66 gives
+         the records with the instance and the rank, and Step 67 has the rule of the outcome. Evidence: the fold of Step 37 finds these records,
+         and the harness never ignores them (User's decision). HLS30 calls three field combinations an error and gives
+         no outcome. PM40.1 names only the sequences that HLS17 permits. The writer does not check HLS30, and "The tests
+         of the harness check the records" (instance_a_2_5.md: 2.5.5).
       2. **Q66.2.** Which record sequences are "not permitted" (HLS17, last paragraph) where the "Previous" column
          is silent? The cases: (a) a call record of a case after a case-level status of that case (HLS17.18-HLS17.19, HLS17.21-HLS17.22 state only what comes before them); (b) a second case-level status of one case; (c) a record of a
          case after its `pass=true` record; (d) instance-level records (HLS17.23-HLS17.25 have "-" as "Previous"), for

@@ -3,15 +3,15 @@
 Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metrics.md](stage_6_statuses_checks_metrics.md).
 
 1. **Type and goal.** `code`. The step adds the aggregate of the rank logs of A and B of one configuration for the
-   pytest part, and the validator of the record sequences against HLS17 ([requirements_HLS.md](../requirements_HLS.md)).
+   pytest part, and the validator of the record sequences against [requirements_HLS.md](../requirements_HLS.md): HLS17.
 2. **Prerequisites.** Step 37 (reader of the rank logs and record model). Gates: Step 36 (E36.1-E36.3 and E36.5)
    and Step 65 (E65.7; Q66.1, Q66.2).
 3. **Target files.**
    1. `xDiT/tests/component/harness/statuses.py` (suggested).
    2. `<harness tests>/test_statuses_graph.py` (suggested; location from Step 01).
 4. **Authoritative references.**
-   1. Requirements: HL120 ([requirements_HL.md](../requirements_HL.md)), HLS15, HLS16, HLS17, HLS20, HLS30, HLS40, RL10 ([requirements_RL.md](../requirements_RL.md)),
-      TD120 ([requirements_TD.md](../requirements_TD.md)), PI30 ([requirements_PI.md](../requirements_PI.md)), PM40.1 ([requirements_PM.md](../requirements_PM.md)), PM40.2, PM85, PM90, PM95, FD30.6 ([requirements_FD.md](../requirements_FD.md)).
+   1. Requirements: [requirements_HL.md](../requirements_HL.md): HL120; HLS15-HLS17, HLS20, HLS30, HLS40; [requirements_RL.md](../requirements_RL.md): RL10;
+      [requirements_TD.md](../requirements_TD.md): TD120; [requirements_PI.md](../requirements_PI.md): PI30; [requirements_PM.md](../requirements_PM.md): PM40.1-PM40.2, PM85, PM90, PM95; [requirements_FD.md](../requirements_FD.md): FD30.6.
    2. Up-to-date specification: [instance_a_2_5.md](../instance_a_2_5.md): 2.5.5, [instance_a_9.md](../instance_a_9.md): 9, [instance_a_10.md](../instance_a_10.md): 10;
       [files_new.md](../files_new.md): 4-5; [index.md](../index.md): 3.5.
    3. Handover notes: [su_statuses.md](../../su_statuses.md): 1, 7-12.
@@ -39,8 +39,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
          instance_a_10.md: 10.1) does not occur in a rank log of A;
       3. each status name is in HLS17, which is the normative list of the statuses;
       4. the case-level records: rows 18, 19 and 22 have no record of the same case before them; row 21 has no record
-         of the case or only call records before it; row 26 has no status of the same call before it, and the case
-         has no case-level status in the log. A pass record is also a record of the case: `pass_positions` and `position` give the order (files_new.md: 5.2.2);
+         of the case or only call records before it; row 26 has no status of the same call and no
+         case-level status of the case before it. A pass record is also a record of the case: `pass_positions` and `position` give the order (files_new.md: 5.2.2);
       5. the points of Q66.2, as its answer says.
 
       The content of a violation follows E65.7, so that the failure text of PM40.1 (E65.1) can name its place. A
@@ -68,13 +68,13 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_6_statuses_checks_metr
    about 55). The step stays in one piece: the validator and the aggregate use the same fold.
 8. **Required tests.** The expected values come from the text of HLS17 and are literal values in the tests; a test
    does not read the table object of the implementation.
-   1. Ranks: an instance without the log of rank 0, or without `world_size` in it, has no records; a missing log of
+   1. Ranks: an instance without the log of rank 0, or without `world_size` in it, has no records; if this log also has invalid records, the `ValueError` of `read_rank_logs()` leaves the aggregate (files_new.md: 5.4.2); with a valid `world_size` and an invalid record, the aggregate has the data of the logs and the invalid record; a missing log of
       rank 1 is a log without records. These tests go through the interface of Step 37 and do not test its rule again.
    2. Each transition that HLS17 permits is accepted, in A and in B where the row applies. For each call-level
       status, each previous status outside its "Previous" set is a violation, also a missing previous status.
    3. A status of rows 10-15, 26 and 27 in a log of A is a violation; a status name that HLS17 does not list is a
       violation.
-   4. The rules of item: 6.3.4 for the case-level records, one accepted and one rejected sequence for each row, and for rows 18, 19, 21 and 22 also a pass record before the record, which is not permitted.
+   4. The rules of item: 6.3.4 for the case-level records, one accepted and one rejected sequence for each row, and for rows 18, 19, 21 and 22 also a pass record before the record, which is not permitted. For row 26: CALL_A_NOT_FOUND for one call of a case, and then FAILED_TO_START for the case, because another call of it has DUMPED as its last status (TD120.2.3), is accepted; NOT_REACHED before CALL_A_NOT_FOUND for one case is rejected.
    5. The aggregate: the two basenames, the reasons, `pass=true`, the last `phase=` record, the text of the record `audit_issues=`, the instance-level
       statuses, and the warnings: two texts in one record and no text in the next record of the call give two texts
       for the first record only ([su_harness_tests_new_file.md](../../su_harness_tests_new_file.md): 21.6, the

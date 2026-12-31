@@ -15,7 +15,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    4. (Empty.)
    5. `xDiT/tests/component/harness/rank_log.py` (mandated: instance_a_2_3.md: 2.3), only for `record_time()` (item: 6.4.3), and `<harness tests>/test_rank_log.py` for its test.
 4. **Authoritative references.**
-   1. Requirements: [requirements_HL.md](../requirements_HL.md): HL120, HL160; HLS15, HLS16, HLS30; [requirements_RL.md](../requirements_RL.md): RL10, RL20, RL30,
+   1. Requirements: [requirements_HL.md](../requirements_HL.md): HL120, HL160; HLS15-HLS16, HLS30; [requirements_RL.md](../requirements_RL.md): RL10, RL20, RL30,
       RL70, RL130; [requirements_TD.md](../requirements_TD.md): TD100.3-TD100.4, TD110, TD120, TD150; [requirements_PI.md](../requirements_PI.md): PI30, PI60.2.2; [requirements_PM.md](../requirements_PM.md): PM90, PM95.
    2. Up-to-date specification: instance_a_2_3.md: 2.3, 2.3.3, [instance_a_2_5.md](../instance_a_2_5.md): 2.5.1-2.5.2, [instance_a_6_4.md](../instance_a_6_4.md): 6.4.1, [files_new.md](../files_new.md): 1-2, 4-5;
       [index.md](../index.md): 2.1.6.
@@ -59,7 +59,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
       8. the text of the record `audit_issues=` (PM95);
       9. the records that break a rule (files_new.md: 5.3.1).
    7. The rule for N of the pytest part: N of an instance is the `world_size` value in the log of rank 0. If that
-      log does not exist or has no `world_size` value, the instance has no records. A log of a rank 0 to N-1 that
+      log does not exist or has no `world_size` value, the instance has no records, but invalid records in this log raise `ValueError` (files_new.md: 5.4.2). A log of a rank 0 to N-1 that
       does not exist is a log without records. The code never lists a directory to find the ranks (HL120).
    8. The modules import no torch and no xfuser at module level
       (instance_a_2_3.md: 2.3, 2.3.3).
@@ -73,7 +73,7 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    one step, because the read, the append helper and the record model share one decoder and one record
    format.
 8. **Required tests.**
-   1. Read: complete records in file order; records with characters outside ASCII; a last line without `\n` that is a complete record, and one that is incomplete; a last line that is valid JSON but no record (`null`, `{}`, an object with a wrong `timestamp`) raises `ValueError`, with and without its `\n`; a
+   1. Read: complete records in file order; records with characters outside ASCII; a last line without `\n` that is a complete record, and one that is incomplete; a last line that is valid JSON but no record (`null`, `{}`, an object with a wrong `timestamp`) raises `ValueError`, with and without its `\n`; an object with a duplicate key raises with its `\n` and is a truncated line without it; the same for a line that is not valid UTF-8; a
       line with the mark `[truncated]`, followed by records of the launcher; a file that does not exist, for each
       caller rule of the location of E36.3; an unexpected corrupt record raises; an I/O error raises; a line that
       the strict decoder of E13.5 rejects.
@@ -88,8 +88,8 @@ Plan rules: [plan.md](../plan.md). Stage overview: [stage_2_instance_b.md](stage
    5. Fold: logs with nested open calls; a call with DUMPED in A and in B; a call with a status of the fidelity
       check in A and in B; case-level and instance-level statuses; `pass=true`, before and after a case-level status of the same case; `phase=` records with
       `duration_excluded`; records that the launcher appended; the timestamp of the record that opened each open
-      call; a log with and without the record `audit_issues=`; each kind of record of files_new.md: 5.3.1, which changes only `last_time` and `invalid_records` and raises nothing, also `pass="false"`, `duration_excluded="1"` and `warnings=7`; a `world_size` of a wrong type, which stays.
-   6. Rule for N: the log of rank 0 with `started=true`, with `started=false`, absent, and without `world_size`; a `world_size` that is not a positive `int`;
+      call; a log with and without the record `audit_issues=`; each kind of record of files_new.md: 5.3.1, which changes only `last_time` and `invalid_records` and raises nothing, also `pass="false"`, `pass=false`, `duration_excluded="1"`, `duration_excluded=1` and an integer of 401 digits for this key, `warnings=7`, `files=[[]]`, a DUMPED record without `files`, a REPLAYED record without `file`, and a `world_size` with the value `true`, `1.0`, `0` or `null`.
+   6. Rule for N: the log of rank 0 with `started=true`, with `started=false`, absent, and without `world_size`; a `started` record with a wrong `world_size` or with `started="true"` and no valid `started` record after it, and a valid `started` record without `world_size` before a second one that has it, raise `ValueError` with the invalid records; with a valid `started` record after an invalid one, the valid one gives N;
       the log of rank 1 absent; a directory with a file of a rank above N-1, which the code ignores.
    7. In a separate interpreter, an import of each module puts no `torch`, no `xfuser` and no `pytest` module
       into `sys.modules`. The test uses `probe_imports()` of `harness/testing/import_probe.py` ([harness_tests.md](../harness_tests.md): 2.5).

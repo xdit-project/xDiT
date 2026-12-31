@@ -44,7 +44,7 @@ Each entry (a component path) of the list of components defines a separate test 
 1. A: 5 minutes for the `phase=loading` (RL50), 10 minutes for the `phase=run`, 2 minutes for `phase=after_run` (RL60-RL80), 2 minutes for `phase=cleanup` (RL125).
 2. B: 10 minutes for the `phase=loading` (RL50), 20 minutes for the `phase=run`, 2 minutes for `phase=after_run` (RL60-RL80), 2 minutes for `phase=cleanup` (RL125).
 3. each individual call as measured between the call's starting status (ABOUT_TO_START for RL60; PRE_FIDELITY or PRE_REPLAY for RL100) and ending status (DUMPED, UNSUPPORTED or CALL_EXCEPTION for RL60; FIDELITY_FAILED, FIDELITY_PASSED, REPLAYED, or a failure status of RL100): 2 minutes in A and 4 minutes in B. It's a limitation of version 1 that these timeouts include file operations.
-4. while no deadline of items 1-3 applies (for example in `phase=initialization`, in `phase=replay` between the call intervals of item 3, before the first `phase=` record, and so on): 5 (for A) or 10 (for B) minutes since the last record in the log file. Before the log file is created by the rank, launcher uses a timestamp of the instance start moment as the timestamp of the last record.
+4. while no deadline of items 1-3 applies (for example in `phase=initialization`, in `phase=replay` between the call intervals of item 3, before the first `phase=` record, and so on): 5 (for A) or 10 (for B) minutes since the last record in the log file. Before the log file is created by the rank, launcher uses the instance start moment as the time of the last record.
 
 A phase deadline of items 1 and 2 ends at the next `phase=` record or at `finished=true`. After `finished=true`, only item 4 applies.
 

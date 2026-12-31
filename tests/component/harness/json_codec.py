@@ -1,4 +1,6 @@
-"""Strict JSON of the harness: the encoder, the decoder and the float strings (files_new_1.md: 1; HL160).
+"""Strict JSON of the harness: the encoder, the decoder and the float strings.
+
+files_new_1.md: 1 and requirements_HL.md: HL160 define them.
 
 The rank program imports this module before `process_setup()`, and the pytest part and the launcher can use it too, so
 it imports no torch, no xfuser and no pytest and does not depend on the rank log (instance_a_2_3.md: 2.3).

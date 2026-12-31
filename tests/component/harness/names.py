@@ -1,6 +1,7 @@
 """Names of the files, directories and pytest test cases of the component test harness.
 
-Layout (FD20, TD75, RL10, PI20.2.2); F is the file encoding (FD40), the configuration name is
+Layout (requirements_FD.md: FD20, requirements_TD.md: TD75, requirements_RL.md: RL10,
+requirements_PI.md: PI20.2.2); F is the file encoding (FD40), the configuration name is
 used without change (TD80):
     <xdit_data_dir>/<config_name>/<instance>_rank_<rank>.jsonl                  rank log
     <xdit_data_dir>/<config_name>/<instance>_<rank>_<F(call_id)>_<content_id>   data file
@@ -94,7 +95,8 @@ _FILE_CODEC = _Codec(_ALNUM + "_.-", {":": "@", "[": "{", "]": "}"}, "%", not_fi
 # PI50. Output alphabet: [A-Za-z0-9_.:[]-+], a subset of the characters of a ``-k`` identifier
 # (``(\w|:|\+|-|\.|\[|\]|\\|/)+`` in pytest >= 7.0). It is printable ASCII without "\", so pytest's
 # ``ascii_escaped`` does not change it, and it never contains "/", the separator after the
-# configuration name. A case identifier that follows CP30 and CP50 and has only ASCII characters does not change.
+# configuration name. A case identifier that follows requirements_CP.md: CP30, CP50 and has only ASCII characters does
+# not change.
 _TEST_ID_CODEC = _Codec(_ALNUM + "_.-:[]", {}, "+")
 
 
@@ -172,9 +174,9 @@ def _check_instance_rank(instance: str, rank: int) -> None:
 def check_roots(data_dir: str, metrics_dir: str) -> tuple[str, str]:
     """FD10: return both roots resolved; raise if they are equal or one is inside the other.
 
-    A fresh run deletes configuration directories under the data root (PI60.2.3), and TM60 forbids
-    deleting a metrics file. A data root inside the metrics root can be the metrics subdirectory of
-    a configuration (FD20).
+    A fresh run deletes configuration directories under the data root (PI60.2.3), and
+    requirements_TM.md: TM60 forbids deleting a metrics file. A data root inside the metrics root
+    can be the metrics subdirectory of a configuration (FD20).
     """
     data, metrics = os.path.realpath(data_dir), os.path.realpath(metrics_dir)
     if os.path.commonpath([data, metrics]) in (data, metrics):

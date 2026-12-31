@@ -10,7 +10,7 @@ import types
 import pytest
 
 from harness import rank_log
-from harness.rank_log import RankLogWriter, exception_texts, problem_fields, record_line
+from harness.rank_log import RankLogWriter, exception_texts, problem_fields, record_line, record_time
 from harness.testing.import_probe import probe_imports
 
 
@@ -85,6 +85,51 @@ def test_record_line_does_not_change_the_fields():
     record_line(fields)
 
     assert fields == {"finished": True}
+
+
+# record_time()
+
+
+def test_record_time_is_in_utc():
+    record = {"timestamp": "2026-12-31T23:58:59Z", "finished": True}
+
+    assert record_time(record) == datetime(2026, 12, 31, 23, 58, 59, tzinfo=timezone.utc)
+    assert record_time(record).utcoffset() == timedelta(0)
+
+
+def test_record_time_reads_the_timestamp_of_record_line():
+    before = datetime.now(timezone.utc).replace(microsecond=0)
+
+    assert before <= record_time(json.loads(record_line({}))) <= datetime.now(timezone.utc)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [{}]
+    + [
+        {"timestamp": value}
+        for value in [
+            None,
+            1767225599,
+            ["2026-12-31T23:58:59Z"],
+            "",
+            "2026-12-31",
+            "2026-12-31T23:58:59",
+            "2026-12-31T23:58:59+00:00",
+            "2026-12-31T23:58:59.5Z",
+            "2026-12-31 23:58:59Z",
+            "2026-12-31t23:58:59z",
+            "2026-12-31T23:58:59Z\n",
+            "2026-1-1T0:0:0Z",
+            "2026-02-30T00:00:00Z",
+            "2026-12-31T23:58:5\u0665Z",
+        ]
+    ],
+    ids=ascii,
+)
+def test_record_time_rejects_each_other_format(record):
+    with pytest.raises(ValueError, match="timestamp"):
+        record_time(record)
 
 
 # Creation

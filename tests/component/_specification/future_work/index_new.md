@@ -18,4 +18,4 @@ Follow a title for the limitation and proposed work. For additions, see [plan.md
 
 ## 8 [The launcher does not set `expandable_segments:True` for B, because the option can silently corrupt tensors on ROCm (memory fragmentation, `PYTORCH_ALLOC_CONF`)](items/8.md)
 
-## 9 [Very large rank logs make each poll of the launcher slow (about 10 s for 1 million records), so it finds a missed deadline later](items/9.md)
+## 9 [Very large rank logs make each poll of the launcher slow (about 15 s for 1 million records), so it finds a missed deadline later](items/9.md)

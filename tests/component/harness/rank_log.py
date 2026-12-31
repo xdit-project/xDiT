@@ -4,7 +4,7 @@ The rank imports this module before `process_setup()`, so it imports no torch an
 (instance_a_2_3.md: 2.3).
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 import os
@@ -24,6 +24,8 @@ Only texts: an exception object would keep the tensors of a call in memory (_fac
 
 PHASES = ("initialization", "loading", "run", "after_run", "replay", "cleanup")
 
+_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
 
 def record_line(fields: dict[str, object]) -> str:
     """Return the line of a rank-log record: `fields` and the current time as strict JSON, with the final newline.
@@ -34,12 +36,27 @@ def record_line(fields: dict[str, object]) -> str:
     """
     if "timestamp" in fields:
         raise ValueError("the key 'timestamp' is reserved: each record gets it automatically")
-    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    timestamp = datetime.now(timezone.utc).strftime(_TIMESTAMP_FORMAT)
     return encode_json({"timestamp": timestamp, **fields}) + "\n"
 
 
+def record_time(record: Mapping[str, object]) -> datetime:
+    """Return the time of the key `timestamp` of `record`, with the time zone UTC.
+
+    Raises `ValueError` if the key is missing or if its value does not have exactly the format of `record_line()`.
+    """
+    text = record.get("timestamp")
+    if isinstance(text, str):
+        with suppress(ValueError):
+            time_utc = datetime.strptime(text, _TIMESTAMP_FORMAT).replace(tzinfo=timezone.utc)
+            # strptime() also accepts other forms, such as 2026-1-1T0:0:0Z (_facts/strptime-accepts-other-forms.md).
+            if time_utc.strftime(_TIMESTAMP_FORMAT) == text:
+                return time_utc
+    raise ValueError(f"the key 'timestamp' must have a UTC time YYYY-MM-DDThh:mm:ssZ, but its value is {text!r}")
+
+
 class RankLogWriter:
-    """The only writer of the log of one rank while the instance runs (RL10).
+    """The only writer of the log of one rank while the instance runs (requirements_RL.md: RL10).
 
     The construction creates the file and raises the errors of `open()`, also if the file exists. Each record is in the
     file when the method that writes it returns. If a record cannot be written, the process ends with exit code 1,

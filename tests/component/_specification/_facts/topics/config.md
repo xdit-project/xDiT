@@ -131,3 +131,11 @@ A list value of an attention option can supply a parallel degree that disappears
 
 1. Equal parallel keys do not establish equal rank counts.
 2. Check which flags the values emit, not only the keys.
+
+## strptime-accepts-other-forms.md
+
+`datetime.strptime()` accepts numbers without leading zeros, digits that are not ASCII, and lower-case literals.
+
+1. A parse alone does not validate a fixed timestamp format.
+2. A comparison with the `strftime()` result of the parsed value rejects the other forms.
+3. A value that is not a string raises `TypeError`, not `ValueError`.

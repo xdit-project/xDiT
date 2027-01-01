@@ -9,6 +9,8 @@ from diffusers.utils.torch_utils import randn_tensor
 from diffusers.utils import is_torch_xla_available, logging
 import torch
 
+from xfuser.core.distributed import get_ulysses_parallel_world_size
+
 
 if is_torch_xla_available():
     XLA_AVAILABLE = True
@@ -186,7 +188,8 @@ class xFuserCausalWanPipeline(WanImageToVideoPipeline):
         dtype: torch.dtype,
         device: torch.device,
     ) -> list:
-        """Initialize per-layer KV caches for causal self-attention."""
+        """Initialize per-layer KV caches for causal self-attention, for this rank's share of the heads."""
+        num_heads = num_heads // get_ulysses_parallel_world_size()
         kv_cache = []
         for _ in range(num_blocks):
             kv_cache.append(

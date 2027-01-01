@@ -9,8 +9,13 @@ from diffusers.models.transformers.transformer_wan import (
 )
 from diffusers.models.modeling_outputs import Transformer2DModelOutput
 
-from xfuser.model_executor.layers.usp import attention
-from xfuser.core.distributed import get_runtime_state
+from xfuser.model_executor.layers.usp import _combined_qkv_all_to_all, _ft_c_output_all_to_all, attention
+from xfuser.core.distributed import (
+    get_runtime_state,
+    get_sp_group,
+    get_ulysses_parallel_rank,
+    get_ulysses_parallel_world_size,
+)
 
 
 class xFuserCausalWanAttnProcessor(WanAttnProcessor):
@@ -130,6 +135,14 @@ class xFuserCausalWanAttnProcessor(WanAttnProcessor):
             query = self._apply_rotary_emb(query, *rotary_emb)
             key = self._apply_rotary_emb(key, *rotary_emb)
 
+        sequence_parallel = get_ulysses_parallel_world_size() > 1
+        if sequence_parallel:
+            # The cache holds every token of this rank's heads.
+            query, key, value = (
+                x.transpose(1, 2)
+                for x in _combined_qkv_all_to_all(query.transpose(1, 2), key.transpose(1, 2), value.transpose(1, 2))
+            )
+
         hidden_states = self._cached_self_attention(
             query,
             key,
@@ -140,6 +153,8 @@ class xFuserCausalWanAttnProcessor(WanAttnProcessor):
             sink_size,
             max_attention_size,
         )
+        if sequence_parallel:
+            hidden_states = _ft_c_output_all_to_all(hidden_states.transpose(1, 2)).transpose(1, 2)
 
         hidden_states = hidden_states.flatten(2, 3)
         hidden_states = hidden_states.type_as(query)
@@ -490,6 +505,15 @@ class xFuserCausalWanTransformer3DWrapper(WanTransformer3DModel):
         # Contiguous for the residual stream's sake, as in transformer_wan.py.
         hidden_states = hidden_states.flatten(2).transpose(1, 2).contiguous()
 
+        sp_size = get_ulysses_parallel_world_size()
+        if sp_size > 1:
+            tokens = hidden_states.shape[1]
+            if tokens % sp_size:
+                raise ValueError(f"Ulysses degree {sp_size} must divide the {tokens} tokens of a block of frames.")
+            sp_rank = get_ulysses_parallel_rank()
+            hidden_states = hidden_states.chunk(sp_size, dim=1)[sp_rank]
+            rotary_emb = tuple(freqs.chunk(sp_size, dim=1)[sp_rank] for freqs in rotary_emb)
+
         # timestep shape: batch_size, or batch_size, seq_len (wan 2.2 ti2v)
         if timestep.ndim == 2:
             ts_seq_len = timestep.shape[1]
@@ -540,6 +564,8 @@ class xFuserCausalWanTransformer3DWrapper(WanTransformer3DModel):
 
         hidden_states = (self.norm_out(hidden_states.float()) * (1 + scale) + shift).type_as(hidden_states)
         hidden_states = self.proj_out(hidden_states)
+        if sp_size > 1:
+            hidden_states = get_sp_group().all_gather(hidden_states, dim=1)
 
         hidden_states = hidden_states.reshape(
             batch_size, post_patch_num_frames, post_patch_height, post_patch_width, p_t, p_h, p_w, -1

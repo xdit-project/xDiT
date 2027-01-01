@@ -45,7 +45,7 @@ class xFuserCausalWanModel(xFuserModel):
         routes=LoadRoute.NONE,
     )
     capabilities = ModelCapabilities(
-        ulysses_degree=False,  # SP incompatible with KV cache initially
+        ulysses_degree=True,
         ring_degree=False,
         fully_shard_degree=True,
         use_fp8_gemms=False,

@@ -512,13 +512,15 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
     ) -> Optional[Tuple[int, ...]]:
         """The text length of every guidance branch, where this call's image blocks run on the ranks of all of them and
         its image rows are dealt over those (``dealt_chunk``); else None. All their ranks must decide alike, so what
-        may differ between the branches, the prompt and whether there are references, counts from all of them."""
+        may differ between the branches counts from all of them: the prompt, and whether there are references or a
+        window."""
         if not self._shares_image_blocks:
             return None
         # Gathered on every step. A rank can compare only its own prompt with the last step's: one that kept the answer
         # while another branch's prompt changed would leave that branch waiting here. Over the CPU, so that the host does
         # not wait for the GPU.
-        txt_lens, with_references = zip(*get_cfg_group().all_gather_object((prompt_embeds.shape[1], references)))
+        calls = get_cfg_group().all_gather_object((prompt_embeds.shape[1], references, windowed))
+        txt_lens, with_references, with_window = zip(*calls)
         sp_world_size = get_sequence_parallel_world_size()
         world_size = get_classifier_free_guidance_world_size() * sp_world_size
         backend = attention_registry.get(get_runtime_state().attention_backend)
@@ -531,7 +533,7 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
             reason = f"{image_seq_len} image tokens do not divide over {world_size} ranks"
         elif backend is not None and backend.prefers_local_token_order:
             reason = f"{backend.type.value} attention takes its blocks from neighbouring tokens"
-        elif windowed:
+        elif any(with_window):
             reason = "each token attends to its neighbours in an attention window"
         log_once(
             logger,

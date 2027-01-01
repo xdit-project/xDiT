@@ -31,7 +31,7 @@ TINY = {
     "axes_dims_rope": (4, 4, 4, 4),
 }
 LOCAL = "an attention that takes blocks of neighbouring tokens"
-WINDOW = "an attention window"
+WINDOWED = {"an attention window": (0, 1), "an attention window in one branch": (1,)}  # The branches that pass one.
 # (text tokens of each branch, image grid, reference grid of each branch, whether the image blocks are shared)
 CASES = {
     "even": ((4, 4), (2, 4), None, True),
@@ -41,7 +41,7 @@ CASES = {
     "references in one branch": ((4, 4), (2, 4), ((1, 4), None), False),
     "one branch's text sharded": ((6, 4), (2, 4), None, False),
     LOCAL: ((4, 4), (2, 4), None, False),
-    WINDOW: ((4, 4), (2, 4), None, False),
+    **{case: ((4, 4), (2, 4), None, False) for case in WINDOWED},
 }
 
 
@@ -78,34 +78,34 @@ def _inputs(branch, text_lens, image_grid, reference_grids):
     return inputs
 
 
-def _without_window(kwargs):
-    """The call without its window, which covers every token here: SDPA serves none."""
+def _without_window(kwargs, windows):
+    """The call without its window, which covers every token here: SDPA serves none. `windows` records if it had one."""
     from xfuser.core.attention.spec import ATTENTION_WINDOW_KEY
 
     options = dict(kwargs.get("attention_kwargs") or {})
-    options.pop(ATTENTION_WINDOW_KEY, None)
+    windows.append(options.pop(ATTENTION_WINDOW_KEY, None) is not None)
     return {**kwargs, "attention_kwargs": options}
 
 
-def _usp(worlds):
-    """USP, recording in `worlds` how many ranks each call exchanges over."""
+def _usp(worlds, windows):
+    """USP, recording in `worlds` how many ranks each call exchanges over, and in `windows` if it has a window."""
     from xfuser.core.distributed import get_ulysses_parallel_world_size
     from xfuser.model_executor.layers.usp import USP
 
     def attention(*args, **kwargs):
         worlds.append(get_ulysses_parallel_world_size())
-        return USP(*args, **_without_window(kwargs))
+        return USP(*args, **_without_window(kwargs, windows))
 
     return attention
 
 
-def _grouped(worlds):
-    """usp_sdma.grouped_qkv_attention, which must take every call, recording in `worlds` as `_usp` does."""
+def _grouped(worlds, windows):
+    """usp_sdma.grouped_qkv_attention, which must take every call, recording as `_usp` does."""
     from xfuser.core.distributed import get_ulysses_parallel_world_size
     from xfuser.model_executor.layers.usp_sdma import grouped_qkv_attention
 
     def attention(*args, **kwargs):
-        output = grouped_qkv_attention(*args, **_without_window(kwargs))
+        output = grouped_qkv_attention(*args, **_without_window(kwargs, windows))
         assert output is not None, "the call left the head-group path"
         worlds.append(get_ulysses_parallel_world_size())
         return output
@@ -143,10 +143,10 @@ def _worker(rank, world_size, init_method, result_queue, a2a, steps=False):
             ),
             current_step=lambda: None,
         )
-        worlds, facts = [], {}
+        worlds, windows, facts = [], [], {}
         names = {
             "get_runtime_state": lambda: runtime,
-            "USP": _usp(worlds),
+            "USP": _usp(worlds, windows),
             "attention": lambda q, k, v, **kwargs: F.scaled_dot_product_attention(q, k, v),
         }
 
@@ -159,7 +159,7 @@ def _worker(rank, world_size, init_method, result_queue, a2a, steps=False):
             patch.object(usp, "get_runtime_state", lambda: runtime),
             patch.object(usp_sdma, "get_runtime_state", lambda: runtime),
             patch.object(usp_sdma, "runtime_state_is_initialized", lambda: True),
-            patch.object(usp_sdma, "grouped_qkv_attention", _grouped(worlds)),
+            patch.object(usp_sdma, "grouped_qkv_attention", _grouped(worlds, windows)),
             patch.object(torch.version, "hip", "7.0"),
             torch.inference_mode(),
         ):
@@ -186,7 +186,8 @@ def _worker(rank, world_size, init_method, result_queue, a2a, steps=False):
                 torch.manual_seed(0)
                 stock = Flux3Transformer2DModel(**TINY, flow_map=False).eval()
                 expected = stock(**inputs).sample
-                if case == WINDOW:
+                windowed = branch in WINDOWED.get(case, ())
+                if windowed:
                     inputs["attention_kwargs"] = {ATTENTION_WINDOW_KEY: AttentionWindow(torch.tensor(99))}
                 for share in (False, True):
                     wrapper = transformer_flux3.xFuserFlux3Transformer2DWrapper(**TINY, flow_map=False).eval()
@@ -196,8 +197,10 @@ def _worker(rank, world_size, init_method, result_queue, a2a, steps=False):
                         assert wrapper.share_image_blocks()
                     usp_sdma.prepare(SimpleNamespace(transformer=wrapper), ["transformer"], cpu_offload=False)
                     worlds.clear()
+                    windows.clear()
                     with patch.object(transformer_flux3, "attention_registry", registry(case == LOCAL)):
                         actual = wrapper(**inputs).sample
+                    assert set(windows) == {windowed}, (case, windows)
                     facts[case, share] = (float((actual - expected).abs().max()), tuple(worlds))
         parallel_state.destroy_model_parallel()
         assert parallel_state._SHARED_SP is None

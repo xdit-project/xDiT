@@ -174,7 +174,7 @@ def test_sequence_parallel_matches_single_gpu_diffusers(accelerator_ranks, ulyss
     )
 
 
-def _cfg_worker(rank, world_size, init_method, transposed):
+def _cfg_worker(rank, world_size, init_method, transposed, shared):
     import torch
     from diffusers.guiders import ClassifierFreeGuidance
     from diffusers.modular_pipelines.flux3.denoise import Flux3LoopDenoiser
@@ -191,6 +191,10 @@ def _cfg_worker(rank, world_size, init_method, transposed):
         if transposed:
             # As the FLUX.3-klein-base runner does on gfx942 once the weights are placed.
             assert transpose_plain_linears(wrapper) > 0
+        # As the runner does: the image blocks run once, on the ranks of both branches, unless each has one.
+        image_grid = EVEN_SHAPES[1] if shared else IMAGE_GRID
+        if shared:
+            assert wrapper.share_image_blocks() is (world_size > 2)
 
         # The branches differ in text length, as a prompt and an empty negative prompt do,
         # so they cannot simply be batched.
@@ -201,10 +205,10 @@ def _cfg_worker(rank, world_size, init_method, transposed):
             "negative_prompt_embeds": torch.randn(1, negative_len, 32, generator=generator),
             "txt_ids": _txt_ids(TEXT_LEN),
             "negative_txt_ids": _txt_ids(negative_len),
-            "img_ids": _ids(*IMAGE_GRID, 0),
+            "img_ids": _ids(*image_grid, 0),
         }
         fields = {name: value.to(device) for name, value in fields.items()}
-        latents = torch.randn(1, IMAGE_GRID[0] * IMAGE_GRID[1], 8, generator=generator).to(device)
+        latents = torch.randn(1, image_grid[0] * image_grid[1], 8, generator=generator).to(device)
 
         def noise_pred(transformer, guider):
             # The stock denoise step, as in the pipeline: only the guider differs.
@@ -224,10 +228,14 @@ def _cfg_worker(rank, world_size, init_method, transposed):
         destroy_distributed_environment()
 
 
-@pytest.mark.parametrize("transposed", [False, True], ids=["default", "transposed"])
-@pytest.mark.parametrize("world_size", [2, 4])
-def test_cfg_parallel_matches_single_gpu_diffusers(accelerator_ranks, world_size, transposed):
-    accelerator_ranks(_cfg_worker, world_size=world_size, timeout=300, args=(transposed,))
+@pytest.mark.parametrize(
+    ("transposed", "shared"),
+    [(False, False), (True, False), (False, True)],
+    ids=["default", "transposed", "shared image blocks"],
+)
+@pytest.mark.parametrize("world_size", [2, 4, 8])
+def test_cfg_parallel_matches_single_gpu_diffusers(accelerator_ranks, world_size, transposed, shared):
+    accelerator_ranks(_cfg_worker, world_size=world_size, timeout=300, args=(transposed, shared))
 
 
 # 16 text and 8x16 image tokens: neither stream needs SP padding at degrees 2, 4 and 8, and each
@@ -235,7 +243,7 @@ def test_cfg_parallel_matches_single_gpu_diffusers(accelerator_ranks, world_size
 CALL_TEXT_LEN, CALL_IMAGE_GRID, CALL_STEPS = 16, (8, 16), 3
 
 
-def _call_worker(rank, world_size, init_method, ulysses_degree, ring_degree, cfg_degree, compiled):
+def _call_worker(rank, world_size, init_method, ulysses_degree, ring_degree, cfg_degree, compiled, shared):
     """A call's steps as the transformer runs them, against each step computed from scratch with
     the image gathered: the per-call constants released before each step, and no halo."""
     import torch
@@ -247,6 +255,8 @@ def _call_worker(rank, world_size, init_method, ulysses_degree, ring_degree, cfg
     try:
         device = _setup(rank, world_size, init_method, ulysses_degree, ring_degree, cfg_degree)
         wrapper = _wrapper_of(_tiny_model(device, flow_map=False), device)
+        if shared:
+            assert wrapper.share_image_blocks()
         if compiled:
             # As the runner compiles FLUX.3: block by block, CUDA graphs, a step boundary per forward.
             for blocks in (wrapper.txt_mode_blocks, wrapper.mode_blocks["image"], wrapper.single_transformer_blocks):
@@ -295,8 +305,9 @@ def _call_worker(rank, world_size, init_method, ulysses_degree, ring_degree, cfg
         for _ in range(2 if compiled else 1):
             expected, every_step = run(release_every_step=True)
 
-        layout = f"cfg {cfg_degree} x Ulysses {ulysses_degree} x ring {ring_degree}, compiled={compiled}"
-        assert reused == {"halo": CALL_STEPS, "txt": 1}, layout
+        layout = f"cfg {cfg_degree} x Ulysses {ulysses_degree} x ring {ring_degree}, {compiled=}, {shared=}"
+        # Shared, the image blocks' output comes from the ranks of both branches, not as a halo.
+        assert reused == {"halo": 0 if shared else CALL_STEPS, "txt": 1}, layout
         assert every_step == {"halo": 0, "txt": CALL_STEPS}, layout
         for step, (a, e) in enumerate(zip(actual, expected)):
             assert torch.equal(a, e), f"{layout}, step {step}"
@@ -309,15 +320,24 @@ def _call_worker(rank, world_size, init_method, ulysses_degree, ring_degree, cfg
 
 
 @pytest.mark.parametrize(
-    ("ulysses_degree", "ring_degree", "cfg_degree", "compiled"),
-    [(2, 1, 1, False), (4, 1, 1, False), (8, 1, 1, False), (2, 2, 1, False), (4, 1, 2, False), (4, 1, 2, True)],
+    ("ulysses_degree", "ring_degree", "cfg_degree", "compiled", "shared"),
+    [
+        (2, 1, 1, False, False),
+        (4, 1, 1, False, False),
+        (8, 1, 1, False, False),
+        (2, 2, 1, False, False),
+        (4, 1, 2, False, False),
+        (4, 1, 2, True, False),
+        (4, 1, 2, False, True),
+        (4, 1, 2, True, True),
+    ],
 )
 def test_a_calls_steps_reuse_its_constants_and_exchange_only_the_halo_bit_for_bit(
-    accelerator_ranks, ulysses_degree, ring_degree, cfg_degree, compiled
+    accelerator_ranks, ulysses_degree, ring_degree, cfg_degree, compiled, shared
 ):
     accelerator_ranks(
         _call_worker,
         world_size=ulysses_degree * ring_degree * cfg_degree,
         timeout=600,
-        args=(ulysses_degree, ring_degree, cfg_degree, compiled),
+        args=(ulysses_degree, ring_degree, cfg_degree, compiled, shared),
     )

@@ -11,6 +11,7 @@ from xfuser.model_executor.models.transformers import transformers_utils
 from xfuser.model_executor.models.transformers.transformers_utils import (
     PerCallCache,
     StaticBlockInputs,
+    chunk_and_pad_sequence,
     halo_chunks,
     sp_pad_spans_ranks,
     zero_sp_pad_rows_hook,
@@ -285,3 +286,46 @@ def test_halo_chunk_is_the_chunk_of_the_gathered_sequence(monkeypatch, prefix_le
             expected.storage_offset(),
         )
         assert actual._base.shape == stock.shape
+
+
+@pytest.mark.parametrize("batch", [1, 2])
+@pytest.mark.parametrize(
+    ("prefix_lens", "seq_len", "sp_world"),
+    [
+        ((80, 80), 512, 4),
+        ((80, 33), 512, 4),
+        ((7, 4), 16, 2),
+        ((0, 3), 8, 2),
+        ((40, 3), 16, 4),
+        ((9, 2, 5), 24, 4),
+    ],
+    ids=["even", "two text lengths", "SP pad", "no prefix", "ranks of prefix alone", "three branches"],
+)
+def test_dealt_chunks_are_the_chunks_of_each_branchs_whole_sequence(monkeypatch, prefix_lens, seq_len, sp_world, batch):
+    world = sp_world * len(prefix_lens)
+    prefixes, sequence = [torch.randn(batch, n, 3) for n in prefix_lens], torch.randn(batch, seq_len, 3)
+    # First every rank's sends, then every rank's chunk from them.
+    sends, recording, rank = {}, True, 0
+
+    def all_to_all_single(output, input, output_split_sizes, input_split_sizes, group):
+        assert input.shape[0] == sum(input_split_sizes) and output.shape[0] == sum(output_split_sizes)
+        if recording:
+            sends[rank] = input.split(input_split_sizes)
+            return
+        parts = [sends[sender][rank] for sender in range(world)]
+        assert [len(part) for part in parts] == output_split_sizes
+        output.copy_(torch.cat(parts))
+
+    monkeypatch.setattr(transformers_utils.dist, "all_to_all_single", all_to_all_single)
+    monkeypatch.setattr(transformers_utils.dist, "get_world_size", lambda group: world)
+    monkeypatch.setattr(transformers_utils.dist, "get_rank", lambda group: rank)
+    for recording in (True, False):
+        for rank in range(world):
+            branch, sp_rank = divmod(rank, sp_world)
+            prefix = prefixes[branch]
+            actual = transformers_utils.dealt_chunk(prefix, sequence[:, rank::world], prefix_lens, group=None)
+            if not recording:
+                pad = -(prefix_lens[branch] + seq_len) % sp_world
+                expected = chunk_and_pad_sequence(torch.cat([prefix, sequence], dim=1), sp_rank, sp_world, pad, dim=1)
+                assert torch.equal(actual, expected), f"rank {rank}"
+                assert actual.stride() == expected.stride(), f"rank {rank}"

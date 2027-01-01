@@ -162,6 +162,9 @@ class _Flux3Model(xFuserModel):
     def _post_load_and_state_initialization(self, input_args: dict) -> None:
         super()._post_load_and_state_initialization(input_args)
         self._expose_transformer_signature()
+        if self.config.use_cfg_parallel:
+            transformer = self.pipe.transformer
+            getattr(transformer, "module", transformer).share_image_blocks()
 
     def _enable_options(self) -> None:
         super()._enable_options()

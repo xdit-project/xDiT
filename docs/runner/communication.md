@@ -38,7 +38,8 @@ so CUDA graphs replay the exchange and the transformer keeps its graphs.
 the kernel where the kernel can issue them (see the options below).
 FLUX.3-klein-base on eight MI355X (`gfx950`), CFG parallel with `--ulysses_degree 4`,
 latency against the default all-to-all, with host-issued sends
-(`--ulysses_sdma_kernel_issue off`) and kernel-issued sends (`on`):
+(`--ulysses_sdma_kernel_issue off`) and kernel-issued sends (`on`), measured before
+[both branches shared the image-only blocks](../methods/cfg_parallel.md#flux3-image-blocks-shared-by-both-branches):
 
 | Size | Host-issued | Host-issued, with `--ulysses_sdma_overlap_qkv` | Kernel-issued | Kernel-issued, with `--ulysses_sdma_overlap_qkv` |
 | --- | --- | --- | --- | --- |
@@ -87,7 +88,7 @@ the library. See the
 | Option | Effect |
 | --- | --- |
 | `--ulysses_sdma_head_groups` | Splits each rank's heads into groups; default 2, or 1 with 3 K/V heads per rank. Exchanges overlap other groups' attention. |
-| `--ulysses_sdma_overlap_qkv` | Overlaps projection with exchange. MiniMax-H3 and FLUX.3 project per group and retain a second Q/K/V weight copy; FLUX.3 also issues each block's feed-forward during the exchange: its first GEMM before the waits for the inputs, its second before the waits for the outputs. Wan sends Q/K before projecting V, without that copy, in one head group; on `gfx942` it keeps the base path, whose head groups overlap more. With CPU offload, only Wan's approach applies. |
+| `--ulysses_sdma_overlap_qkv` | Overlaps projection with exchange. MiniMax-H3 and FLUX.3 project per group and retain a second Q/K/V weight copy, FLUX.3's image blocks a third under CFG parallelism; FLUX.3 also issues each block's feed-forward during the exchange: its first GEMM before the waits for the inputs, its second before the waits for the outputs. Wan sends Q/K before projecting V, without that copy, in one head group; on `gfx942` it keeps the base path, whose head groups overlap more. With CPU offload, only Wan's approach applies. |
 | `--ulysses_sdma_kernel_issue` | Selects who issues the copies: a GPU kernel (`on`), the host (`off`), or the kernel where it can, else the host (`auto`, the default). The flag without a value means `on`. |
 
 A kernel on the compute stream that issues the copies lets CUDA graphs replay the

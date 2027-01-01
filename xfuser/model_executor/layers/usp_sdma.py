@@ -844,6 +844,10 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
                     offloaded += 1
                 else:
                     grouped += _prepare_grouped_qkv(attn, world)
+                    if hasattr(attn, "shared_ulysses_degree"):
+                        # Its calls run on this rank's Ulysses group or on every guidance branch's ranks.
+                        attn._xfuser_sdma_qkv_shared = torch.nn.Module()
+                        _prepare_grouped_qkv(attn, attn.shared_ulysses_degree, attn._xfuser_sdma_qkv_shared)
             check = getattr(processor, "sdma_qk_first", None)
             if check is not None and check(attn):
                 order(attn.to_v)
@@ -873,8 +877,8 @@ def prepare(pipe, components, *, cpu_offload: bool) -> None:
 #
 # Each head group's Q/K/V come out of a GEMM over that group's weight rows, go through the
 # model's per-head norm and RoPE, and are sent before the next group is projected, so the
-# group's exchange overlaps the next projection. The weight rows are copied once per
-# attention module by `prepare`, before compilation.
+# group's exchange overlaps the next projection. The weight rows are copied by `prepare`, before
+# compilation, once per attention module and size of the Ulysses groups it runs on.
 
 _GROUPED = "_xfuser_sdma_qkv"
 
@@ -990,10 +994,12 @@ def qk_first_attention(
     )
 
 
-def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
+def _prepare_grouped_qkv(attn: torch.nn.Module, world: int, held: Optional[torch.nn.Module] = None) -> bool:
     """Copy the attention module's Q/K/V weight rows (packed ones for MXFP6 linears, FP8 ones with
     their scales for per-token FP8 linears) per head group, for `world` Ulysses ranks and the
-    configured head groups; False if its projections cannot be split."""
+    configured head groups, into `held` (the module itself by default); False if its projections
+    cannot be split."""
+    held = attn if held is None else held
     found = _qkv_parts(attn)
     mxfp6 = None if found is not None else _mxfp6_qkv(attn)
     fp8 = None if found is not None or mxfp6 is not None else _fp8_qkv(attn)
@@ -1037,35 +1043,44 @@ def _prepare_grouped_qkv(attn: torch.nn.Module, world: int) -> bool:
                 weight, scale = gather_packed_rows(
                     [(m.weight_packed, m.weight_scale, out_features, rows) for m in mxfp6]
                 )
-                attn.register_buffer(f"{_GROUPED}_s{g}", scale, persistent=False)
+                held.register_buffer(f"{_GROUPED}_s{g}", scale, persistent=False)
             elif fp8 is not None:
                 weight, scale = gather_rows(fp8, rows)
-                attn.register_buffer(f"{_GROUPED}_s{g}", scale, persistent=False)
+                held.register_buffer(f"{_GROUPED}_s{g}", scale, persistent=False)
             else:
                 weight = torch.cat([w.index_select(0, rows) for w, _ in parts])
                 if transposed:
                     weight = weight.t().contiguous()
-            attn.register_buffer(f"{_GROUPED}_w{g}", weight, persistent=False)
-            attn.register_buffer(f"{_GROUPED}_b{g}", bias, persistent=False)
+            held.register_buffer(f"{_GROUPED}_w{g}", weight, persistent=False)
+            held.register_buffer(f"{_GROUPED}_b{g}", bias, persistent=False)
             offset += h
-    attn._xfuser_sdma_qkv_layout = (world, sizes, head_dim)
-    attn._xfuser_sdma_qkv_transposed = transposed
-    attn._xfuser_sdma_qkv_format = "mxfp6" if mxfp6 is not None else "fp8" if fp8 is not None else None
+    held._xfuser_sdma_qkv_layout = (world, sizes, head_dim)
+    held._xfuser_sdma_qkv_transposed = transposed
+    held._xfuser_sdma_qkv_format = "mxfp6" if mxfp6 is not None else "fp8" if fp8 is not None else None
     for g in range(len(sizes)):
-        _order(attn, f"{_GROUPED}_w{g}", lambda attn, x, x_scale=None, g=g: _group_projection(attn, x, g, x_scale))
+        _order(held, f"{_GROUPED}_w{g}", lambda held, x, x_scale=None, g=g: _group_projection(held, x, g, x_scale))
     return True
 
 
-def _group_projection(attn, x, g, x_scale=None):
+def _held_for(attn, world):
+    """The module holding the rows `_prepare_grouped_qkv` copied of `attn` for `world` ranks, or None."""
+    for held in (attn, getattr(attn, "_xfuser_sdma_qkv_shared", None)):
+        layout = getattr(held, "_xfuser_sdma_qkv_layout", None)
+        if layout is not None and layout[0] == world:
+            return held
+    return None
+
+
+def _group_projection(held, x, g, x_scale=None):
     """Head group `g`'s Q/K/V projection of `x`, from the rows `_prepare_grouped_qkv` copied; with `x_scale`, of the
     FP8 codes `x` and their row scales (per-token FP8 only)."""
-    weight, bias = getattr(attn, f"{_GROUPED}_w{g}"), getattr(attn, f"{_GROUPED}_b{g}")
-    if attn._xfuser_sdma_qkv_format is None:
-        return torch.nn.functional.linear(x, weight.t() if attn._xfuser_sdma_qkv_transposed else weight, bias)
-    scale = getattr(attn, f"{_GROUPED}_s{g}")
-    if attn._xfuser_sdma_qkv_format == "fp8":
+    weight, bias = getattr(held, f"{_GROUPED}_w{g}"), getattr(held, f"{_GROUPED}_b{g}")
+    if held._xfuser_sdma_qkv_format is None:
+        return torch.nn.functional.linear(x, weight.t() if held._xfuser_sdma_qkv_transposed else weight, bias)
+    scale = getattr(held, f"{_GROUPED}_s{g}")
+    if held._xfuser_sdma_qkv_format == "fp8":
         return fp8_per_token_linear(x, weight, scale, bias, x_scale)
-    world, sizes, head_dim = attn._xfuser_sdma_qkv_layout
+    world, sizes, head_dim = held._xfuser_sdma_qkv_layout
     out_features = 3 * world * sizes[g][0] * head_dim
     qkv = torch.ops.xfuser.mxfp6_gemm(x.reshape(-1, x.shape[-1]), weight, scale, out_features, x.shape[-1])
     qkv = qkv.reshape(*x.shape[:-1], out_features)
@@ -1105,9 +1120,9 @@ def grouped_qkv_attention(
     """
     if not overlap_qkv():
         return None
-    layout = getattr(attn, "_xfuser_sdma_qkv_layout", None)
     world = dist.get_world_size(group)
-    if layout is None or layout[0] != world:
+    held = _held_for(attn, world)
+    if held is None:
         return None
     found = _overlap_backend(backend, attention_kwargs, attn)
     if found is None:
@@ -1119,7 +1134,7 @@ def grouped_qkv_attention(
         wire_dtype = None if quant_pack is None else fp8.hadamard_wire_dtype(backend)
         if wire_dtype is None:
             return None
-    _, sizes, head_dim = layout
+    _, sizes, head_dim = held._xfuser_sdma_qkv_layout
     per_rank = sum(h for (h,) in sizes)
     batch, rows = hidden_states.shape[:2]
     groups = _head_groups(per_rank)
@@ -1129,9 +1144,9 @@ def grouped_qkv_attention(
 
     def produce(token, g):
         if token is None:
-            qkv = _group_projection(attn, hidden_states, g, x_scale)
+            qkv = _group_projection(held, hidden_states, g, x_scale)
         else:
-            anchor = getattr(attn, f"{_GROUPED}_w{g}")
+            anchor = getattr(held, f"{_GROUPED}_w{g}")
             out_features = 3 * world * sizes[g][0] * head_dim
             qkv = torch.ops.xfuser.sdma_ulysses_after(token, hidden_states, anchor, out_features, x_scale)
         if scales is None:

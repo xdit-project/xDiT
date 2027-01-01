@@ -6,7 +6,7 @@ import torch.nn as nn
 
 from xfuser.core.attention.numerics import hadamard
 from xfuser.core.attention.spec import AttentionBackendType
-from xfuser.core.distributed import fp8_comms
+from xfuser.core.distributed import fp8_comms, parallel_state
 from xfuser.core.distributed.fp8_comms import _rotate_for_backend
 from xfuser.core.distributed.attention_schedule import AttentionSchedule
 from xfuser.core.distributed.fp8_comms import (
@@ -118,6 +118,30 @@ def test_per_layer_running_max_and_scatter():
 
     assert model.blocks[0].attn1.fp8_q_scale.item() == pytest.approx(0.02)
     assert model.blocks[1].attn1.fp8_k_scale.item() == pytest.approx(0.08)
+
+
+def test_a_module_that_every_branch_runs_takes_the_maxima_of_all_their_ranks(monkeypatch):
+    fp8, model = Fp8CommsState(), _FakeTransformer(num_layers=2)
+    fp8.register_model(model, num_layers=2)
+    model.blocks[0].attn1.shared_ulysses_degree = 4
+    for layer in (0, 1):
+        x = torch.full((1, 1, 1, 2), 2.0)
+        fp8.update_running_max(model, torch.tensor([layer]), x, x, x)
+    branch, all_ranks = object(), object()
+    monkeypatch.setattr(parallel_state, "_SP", SimpleNamespace(ulysses_group=branch))
+    monkeypatch.setattr(parallel_state, "_SHARED_SP", SimpleNamespace(ulysses_group=all_ranks))
+    # The other ranks of this branch saw at most 3, those of the other branch 5.
+    others = {branch: 3.0, all_ranks: 5.0}
+    monkeypatch.setattr(fp8_comms.dist, "all_reduce", lambda t, op, group: t.clamp_(min=others[group]))
+    monkeypatch.setattr(fp8_comms.dist, "get_rank", lambda: 1)
+    monkeypatch.setattr(fp8_comms, "_fp8_dtype", lambda: torch.float8_e4m3fn)
+
+    fp8.sync(model)
+
+    step = torch.finfo(torch.float8_e4m3fn).max * fp8.safety_factor
+    for block, seen in zip(model.blocks, (5.0, 3.0)):
+        for scale in ("fp8_q_scale", "fp8_k_scale", "fp8_v_scale", "fp8_o_scale"):
+            assert getattr(block.attn1, scale).item() == pytest.approx(seen / step), scale
 
 
 def test_fixed_scale_broadcast():

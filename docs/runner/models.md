@@ -28,7 +28,7 @@ Text-encoder TP is separate; see the **Text TP** column.
 
 | Model | Ulysses | Ring | CFG | PipeFusion | DP | TP | FSDP | Text TP | VAE |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [CausalWan](#model-causalwan) | — | — | — | — | ✓ | — | ✓ | — | D+E |
+| [CausalWan](#model-causalwan) | ✓ | — | — | — | ✓ | — | ✓ | — | D+E |
 | [Chroma1-HD](#model-chroma1-hd) | ✓ | — | ✓ | — | ✓ | — | ✓ | — | — |
 | [Cosmos3-Nano](#model-cosmos3-nano) | ✓ | ✓ | ✓ | — | ✓ | — | ✓ | — | D+E |
 | [Cosmos3-Super](#model-cosmos3-super) | ✓ | ✓ | ✓ | — | ✓ | — | ✓ | — | D+E |

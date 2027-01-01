@@ -58,13 +58,48 @@ def _varlen(q, k, v, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, sof
 
 
 def _backend() -> str:
-    """v4 (AITER MHA v4) or v3 (AITER v3 varlen), from --attention_backend (AITER_BF16 / AITER)."""
+    """v4 (AITER MHA v4) or v3 (AITER v3 varlen), from --attention_backend."""
     from xfuser.model_executor.models.magi2.rocm import options
 
     return options.get().attn_backend
 
 
 _V4_MIN_SEGMENT = 1024  # shorter segments (CP padding tails) go to v3 rather than pad a v4 batch row
+
+
+def _format() -> str:
+    from xfuser.model_executor.models.magi2.rocm import options
+
+    return options.get().attn_format
+
+
+def _attn_format():
+    """None for BF16 (batched with per-batch key lengths); else (qk, v, scale-mode kwargs) for mha_v4."""
+    fmt_name = _format()
+    if fmt_name == "BF16":
+        return None
+    from aiter.ops.mha_v4 import AttentionFormat as F
+    from aiter.ops.mha_v4 import AttentionScaleMode as M
+    from aiter.ops.mha_v4 import native_fp8_format
+
+    fp8 = native_fp8_format()
+    recipes = {
+        "BF16FP8": (F.BF16, fp8, {}),
+        "I8FP8": (F.INT8, fp8, {}),
+        "MXFP8": (
+            fp8,
+            fp8,
+            dict(q_scale_mode=M.E8M0_PER_1X32, k_scale_mode=M.E8M0_PER_1X32, v_scale_mode=M.F32_PER_TENSOR),
+        ),
+        "MXFP6": (F.MXFP6, fp8, {}),
+        "F8F6": (fp8, F.MXFP6, {}),
+        "F6F6": (F.MXFP6, F.MXFP6, {}),
+        "F6F4": (F.MXFP6, F.MXFP4, {}),
+        "MXFP4": (F.MXFP4, F.MXFP4, {}),
+    }
+    if fmt_name not in recipes:
+        raise ValueError(f"attention format {fmt_name}: one of BF16, {', '.join(recipes)}")
+    return recipes[fmt_name]
 
 
 _CU_PAIRS = {}
@@ -82,7 +117,7 @@ def _cu_pair(n: int, device) -> torch.Tensor:
 
 def _varlen_v4(q, k, v, cu_seqlens_q, cu_seqlens_k, softmax_scale):
     """Varlen attention with AITER MHA v4: long segments batched as [B, S_max, H, D] with per-batch
-    key lengths, short ones through v3. Returns packed out [T, H, D], lse [H, T]."""
+    key lengths (BF16 Q/K carry them), short ones through v3. Returns packed out [T, H, D], lse [H, T]."""
     from aiter.ops.mha_v4 import AttentionFormat, mha_v4
 
     from xfuser.model_executor.models.magi2.rocm.hostcache import host_list
@@ -97,6 +132,26 @@ def _varlen_v4(q, k, v, cu_seqlens_q, cu_seqlens_k, softmax_scale):
     lse = torch.empty(H, T, device=q.device, dtype=torch.float32)
     long = [i for i, n in enumerate(lens) if n >= _V4_MIN_SEGMENT]
     short = [i for i, n in enumerate(lens) if 0 < n < _V4_MIN_SEGMENT]
+    fmt = _attn_format()
+    if long and fmt is not None:
+        # Quantized Q/K carry no per-batch key lengths: one call per segment, each a contiguous slice.
+        qk, vf, modes = fmt
+        for i in long:
+            a, b = bounds[i], bounds[i + 1]
+            o, part_lse = mha_v4(
+                q[None, a:b],
+                k[None, a:b],
+                v[None, a:b],
+                qk,
+                qk,
+                vf,
+                softmax_scale=softmax_scale,
+                return_lse=True,
+                **modes,
+            )
+            out[a:b] = o[0]
+            lse[:, a:b] = part_lse[0]
+        long = []
     if long:
         smax = max(lens[i] for i in long)
         batch = len(long)

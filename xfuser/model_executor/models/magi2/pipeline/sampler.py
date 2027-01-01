@@ -137,9 +137,9 @@ class Magi2PreviewSampler:
         ref_video_feat = torch.cat(
             [ref_video_feat, torch.zeros_like(ref_video_feat)], dim=0
         )
-        ref_video_feat_len = torch.tensor(
-            [ref_video_feat_len, ref_video_feat_len], device=latent.device
-        )
+        # Lengths stay on the host: the data proxy only reads them as ints (a device tensor costs an
+        # upload here and a blocking read-back there, every step).
+        ref_video_feat_len = torch.tensor([ref_video_feat_len, ref_video_feat_len])
 
         (
             ref_image_feat_cfg,
@@ -176,22 +176,16 @@ class Magi2PreviewSampler:
         return ModelInput(
             x_t=torch.cat([latent, latent], dim=0),
             audio_x_t=torch.cat([audio_latent, audio_latent], dim=0),
-            audio_feat_len=torch.tensor(
-                [audio_latent_len, audio_latent_len], device=latent.device
-            ),
+            audio_feat_len=torch.tensor([audio_latent_len, audio_latent_len]),
             txt_feat=torch.cat([txt_feat, null_txt_feat], dim=0),
-            txt_feat_len=torch.tensor(
-                [txt_feat_len, null_txt_feat_len], device=latent.device
-            ),
+            txt_feat_len=torch.tensor([txt_feat_len, null_txt_feat_len]),
             t=t_normalized,
             per_token_video_t=per_token_video_t,
             per_token_audio_t=per_token_audio_t,
             ref_audio_feat=torch.cat(
                 [ref_audio_feat, torch.zeros_like(ref_audio_feat)], dim=0
             ),
-            ref_audio_feat_len=torch.tensor(
-                [ref_audio_feat_len, ref_audio_feat_len], device=latent.device
-            ),
+            ref_audio_feat_len=torch.tensor([ref_audio_feat_len, ref_audio_feat_len]),
             ref_video_feat=ref_video_feat,
             ref_video_feat_len=ref_video_feat_len,
             ref_image_feat=ref_image_feat_cfg,

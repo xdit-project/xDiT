@@ -23,17 +23,29 @@ def _inputs(**overrides):
     return args
 
 
-def test_accepts_the_reference_configuration():
-    assert _build(attention_backend="AITER_BF16").pipe is None
-    assert _build(attention_backend="AITER").pipe is None
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"attention_backend": "AITER_BF16"},
+        {"attention_backend": "AITER"},
+        {"attention_backend": "AITER_MXFP8"},
+        {"ulysses_a2a": "sdma"},
+        {"ulysses_a2a": "sdma", "ulysses_sdma_overlap_qkv": True, "use_fp8_comms": True},
+    ],
+)
+def test_accepts_supported_configurations(kwargs):
+    assert _build(**kwargs).pipe is None
 
 
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
         ({"attention_backend": "SDPA"}, "does not support attention backend"),
-        ({"gemm_quantization": "fp6"}, "does not support use_fp6_gemms"),
-        ({"ulysses_a2a": "sdma"}, "--ulysses_a2a sdma is not supported"),
+        ({"gemm_quantization": "fp8"}, "does not support use_fp8_gemms"),
+        # the FP8 attention-output return rides on the K/V-first SDMA exchange
+        ({"use_fp8_comms": True}, "needs --ulysses_a2a sdma --ulysses_sdma_overlap_qkv"),
+        ({"ulysses_a2a": "sdma", "use_fp8_comms": True}, "needs --ulysses_a2a sdma --ulysses_sdma_overlap_qkv"),
+        ({"ulysses_a2a": "sdma", "ulysses_sdma_kernel_issue": True}, "--ulysses_sdma_kernel_issue"),
         ({"use_torch_compile": True}, "--use_torch_compile"),
         ({"enable_model_cpu_offload": True}, "--enable_model_cpu_offload"),
         ({"enable_sequential_cpu_offload": True}, "--enable_sequential_cpu_offload"),

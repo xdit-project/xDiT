@@ -1,4 +1,4 @@
-"""Reset Cache-DiT state when SPD moves the latent to a larger grid."""
+"""Reset Cache-DiT state when SPD moves the latent to another grid."""
 
 import copy
 from typing import Callable, Optional
@@ -15,9 +15,12 @@ def spd_cache_transition_hook(*transformers) -> Optional[Callable[[object], None
     returned hook takes the core ``Transition`` and must run before the next
     transformer call. For each Cache-DiT context it drops the residual buffers
     and calibrator history, which have the old grid shape, and forces full
-    computes for the context's next ``max_warmup_steps`` own steps. Step
-    counters, cached-step history and the configured mask stay unchanged, so
-    each expert keeps its own invocation count wherever it re-enters.
+    computes for the context's next ``max_warmup_steps`` own steps, or for all
+    of them until the next transition when the grid is an intermediate one: its
+    few steps set the layout, and a cached one there costs more likeness than
+    time. Step counters, cached-step history and the configured mask stay
+    unchanged, so each expert keeps its own invocation count wherever it
+    re-enters.
     """
     cached = _contexts(transformers)
     if not cached:
@@ -26,7 +29,7 @@ def spd_cache_transition_hook(*transformers) -> Optional[Callable[[object], None
     def reset(transition) -> None:
         for manager, names in cached:
             for name in names:
-                _reset_context(manager.get_context(name))
+                _reset_context(manager.get_context(name), hold=not transition.last)
 
     return reset
 
@@ -58,7 +61,7 @@ def _contexts(transformers) -> list:
     return cached
 
 
-def _reset_context(context) -> None:
+def _reset_context(context, hold: bool) -> None:
     context.clear_buffers()
     for calibrator in (
         context.calibrator,
@@ -69,15 +72,17 @@ def _reset_context(context) -> None:
         if calibrator is not None:
             calibrator.reset_cache()
 
-    # Steps in the mask compute fully; the copy leaves the shared config for later requests.
-    config = copy.deepcopy(context.cache_config)
+    # Steps in the mask compute fully. Every reset starts from the request's own config, so that a hold
+    # ends at the next one; the copy leaves the shared config for later requests.
+    context._xdit_spd_config = getattr(context, "_xdit_spd_config", context.cache_config)
+    config = copy.deepcopy(context._xdit_spd_config)
     if config.steps_computation_mask is None:
         mask = [1 if step in context.warmup_steps else 0 for step in range(config.num_inference_steps)]
         config.steps_computation_policy = "dynamic"
     else:
         mask = list(config.steps_computation_mask)
     start = context.executed_steps  # this context's next own step index
-    end = start + max(config.max_warmup_steps, 1)
+    end = max(start + max(config.max_warmup_steps, 1), config.num_inference_steps if hold else 0)
     mask += [0] * max(end - len(mask), 0)
     mask[start:end] = [1] * (end - start)
     config.steps_computation_mask = mask

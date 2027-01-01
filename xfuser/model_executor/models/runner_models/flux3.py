@@ -6,10 +6,9 @@ from types import SimpleNamespace
 import torch
 
 from xfuser.config.args import xFuserArgs
-from xfuser.core.spectral_progressive_diffusion import EmpiricalSpectrum
+from xfuser.core.spectral_progressive_diffusion import PowerLaw, PowerLawPlanner
 from xfuser.core.spectral_progressive_diffusion.hooks import (
     cell_patch_tokens,
-    check_static_shift,
     current_grid_metadata,
     patch_token_cells,
 )
@@ -318,10 +317,9 @@ class xFuserFlux3KleinModel(_Flux3Model):
 def _flux3_spd_full_grid(pipe, arguments):
     """Cells of the prepared FLUX.3 call: (B, h*w, 4C) noise tokens unpatchify to (B, C, 2h, 2w).
 
-    ``arguments`` are the pipeline state after the native prepare-latents block, so height and
+    ``arguments`` are the pipeline state after the native set-timesteps block, so height and
     width are resolved (reference editing sizes from the reference).
     """
-    check_static_shift("FLUX.3", pipe.scheduler)
     size = pipe.vae_scale_factor * 2
     patch_hw = (arguments["height"] // size, arguments["width"] // size)
     if arguments["latents"].shape[1] != patch_hw[0] * patch_hw[1]:
@@ -335,24 +333,13 @@ def _flux3_spd_hooks(pipe, arguments, request, current_grid):
     The native ids enumerate the (h, w) patch grid row by row with constant time and layer axes,
     so a smaller grid's ids are the leading rows and columns of the full ones.
     """
-    patch_hw = (request.grids[-1][0] // 2, request.grids[-1][1] // 2)
+    patch_hw = (request.full_grid[0] // 2, request.full_grid[1] // 2)
 
     def target_ids(grid, img_ids):
         ids = img_ids.view(*patch_hw, img_ids.shape[-1])
         return ids[: grid[0] // 2, : grid[1] // 2].reshape(-1, img_ids.shape[-1])
 
     return [current_grid_metadata(pipe, request, current_grid, "img_ids", target_ids)]
-
-
-_FLUX3_KLEIN_BASE_SPD_SPECTRUM = EmpiricalSpectrum(
-    name="FLUX.3 klein base",
-    log_amplitude=-2.38735613708,
-    beta=1.51433722345,
-    gamma=0.242831388277,
-    frequency_range=(0.0870365875440995, 0.4476489963863404),
-    area_range=(24576, 262144),
-    log_amplitude_floor=0.338550022107,
-)
 
 
 @register_model("black-forest-labs/flux-3-image-klein-base")
@@ -369,6 +356,8 @@ class xFuserFlux3KleinBaseModel(_Flux3Model):
         _Flux3Model.capabilities, use_cfg_parallel=True, supports_step_caching=True, supports_spd=True
     )
     default_input_values = DefaultInputValues(num_inference_steps=50, guidance_scale=3.5)
+    # Fit of scripts/diagnostics/fit_spd_power_law.py on clean FLUX.3 latents across 1024²-4096² and non-square sizes.
+    spd_planner = PowerLawPlanner(PowerLaw(amplitude=0.064, beta=1.48))
     features = ModelFeatures(transposes_linears=True)
 
     settings = replace(
@@ -389,16 +378,10 @@ class xFuserFlux3KleinBaseModel(_Flux3Model):
         },
     )
 
-    @staticmethod
-    def spd_power(cutoff: float, full_hw: tuple[int, int]) -> float:
-        if full_hw not in ((256, 256), (512, 512)):
-            raise ValueError("FLUX.3 base SPD requires an effective output of 2048×2048 or 4096×4096 pixels.")
-        return _FLUX3_KLEIN_BASE_SPD_SPECTRUM(cutoff, full_hw)
-
     @property
     def spd_integration(self) -> dict:
         # The native block classes exist only in diffusers builds with FLUX.3, so they load here.
-        from diffusers.modular_pipelines.flux3.before_denoise import Flux3PrepareLatentsStep
+        from diffusers.modular_pipelines.flux3.before_denoise import Flux3SetTimestepsStep
         from diffusers.modular_pipelines.flux3.denoise import Flux3LoopAfterDenoiser
 
         return dict(
@@ -407,13 +390,14 @@ class xFuserFlux3KleinBaseModel(_Flux3Model):
             to_cells=patch_token_cells,
             to_latents=cell_patch_tokens,
             hooks=_flux3_spd_hooks,
-            blocks=(Flux3PrepareLatentsStep, Flux3LoopAfterDenoiser),
+            # The timesteps are set after the latents are drawn.
+            blocks=(Flux3SetTimestepsStep, Flux3LoopAfterDenoiser),
         )
 
     def _validate_config(self, config: xFuserArgs) -> None:
         super()._validate_config(config)
-        if config.use_spd and config.spd_scales not in ((1.0,), (0.5, 1.0), (0.75, 1.0)):
-            raise ValueError("FLUX.3 base SPD requires --spd_scales 0.5 1 or 0.75 1 for reduced-grid denoising.")
+        if config.use_spd and config.spd_scales[0] < 0.25:
+            raise ValueError("FLUX.3 base SPD supports --spd_scales from 0.25.")
         if config.cache_method and (
             config.cache_method != "dbcache"
             or not config.use_cfg_parallel

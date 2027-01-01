@@ -206,7 +206,7 @@ def render_reference(parser: argparse.ArgumentParser) -> str:
             lines.extend(
                 [
                     "See [Spectral Progressive Diffusion](spectral_progressive_diffusion.md)",
-                    "for supported checkpoint settings and calibration.",
+                    "for supported checkpoints and their settings.",
                     "",
                 ]
             )

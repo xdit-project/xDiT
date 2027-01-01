@@ -9,6 +9,7 @@ import torch
 from diffusers import FlowMatchEulerDiscreteScheduler
 
 from xfuser.core.distributed import parallel_state
+from xfuser.core.spectral_progressive_diffusion import ScheduledPlanner, StageSettings
 from xfuser.core.spectral_progressive_diffusion.hooks import spd_request
 
 
@@ -54,8 +55,8 @@ def run_request(pipe, seed):
         solver="flow_euler",
         full_grid=lambda pipe, arguments: (8, 8),
         to_cells=to_cells,
-        spd_scales=[0.5, 1.0],
-        spd_power=lambda cutoff, full: 0.01,
+        spd_planner=ScheduledPlanner(lambda pipe: 8),
+        spd_settings=StageSettings((0.5, 1.0)),
         spd_on_transition=lambda transition: transitions.append(transition.index),
         generator=torch.Generator(device=pipe.device).manual_seed(seed),
     ) as call_kwargs:

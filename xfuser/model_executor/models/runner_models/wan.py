@@ -29,6 +29,7 @@ from xfuser.model_executor.models.runner_models.base_model import (
 from xfuser.core.distributed.runtime_state import get_runtime_state
 from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.core.utils.video_utils import video_frames_to_numpy
+from xfuser.core.spectral_progressive_diffusion import ScheduledPlanner
 from xfuser.core.spectral_progressive_diffusion.hooks import channel_condition_hooks, check_full_size_noise
 from xfuser.core.utils.runner_utils import (
     log,
@@ -400,6 +401,19 @@ def _wan_i2v_spd_hooks(pipe, arguments, request, current_grid):
     return channel_condition_hooks(pipe, request, current_grid, "hidden_states", pipe.vae_scale_factor_temporal)
 
 
+def _wan_i2v_spd_transition(pipe) -> int:
+    """The last step of the high-noise expert, so that it has seen the full grid before the low-noise one starts."""
+    ratio = pipe.config.boundary_ratio
+    if ratio is None or pipe.transformer_2 is None:
+        raise ValueError("Wan2.2 I2V SPD requires both experts and a checkpoint boundary ratio")
+    boundary = ratio * pipe.scheduler.config.num_train_timesteps
+    timesteps = pipe.scheduler.timesteps.tolist()
+    first_low = next((i for i, value in enumerate(timesteps) if value < boundary), len(timesteps))
+    if not 2 <= first_low < len(timesteps):
+        raise ValueError("Wan2.2 I2V SPD needs at least two high-noise steps and one low-noise step")
+    return first_low - 1
+
+
 @register_model("Wan-AI/Wan2.2-I2V-A14B-Diffusers")
 @register_model("Wan2.2-I2V")
 class xFuserWan22I2VModel(xFuserWan21I2VModel):
@@ -415,23 +429,7 @@ class xFuserWan22I2VModel(xFuserWan21I2VModel):
     # Fn_compute_blocks=1; base_model routes it through the cache-dit (dbcache) engine.
     capabilities = replace(xFuserWan21I2VModel.capabilities, use_fp8_comms=True, supports_spd=True)
     spd_integration = dict(solver="flow_unipc", full_grid=_wan_i2v_spd_grid, hooks=_wan_i2v_spd_hooks)
-
-    @staticmethod
-    def spd_transition_step(pipe) -> int:
-        ratio = pipe.config.boundary_ratio
-        if ratio is None or pipe.transformer_2 is None:
-            raise ValueError("Wan2.2 I2V SPD requires both experts and a checkpoint boundary ratio")
-        boundary = ratio * pipe.scheduler.config.num_train_timesteps
-        timesteps = pipe.scheduler.timesteps.tolist()
-        first_low = next((i for i, value in enumerate(timesteps) if value < boundary), len(timesteps))
-        if not 2 <= first_low < len(timesteps):
-            raise ValueError("Wan2.2 I2V SPD needs at least two high-noise steps and one low-noise step")
-        return first_low - 1
-
-    def _validate_config(self, config: xFuserArgs) -> None:
-        super()._validate_config(config)
-        if config.use_spd and len(config.spd_scales) > 2:
-            raise ValueError("Wan2.2 I2V SPD supports one reduced stage followed by full size")
+    spd_planner = ScheduledPlanner(_wan_i2v_spd_transition)
 
     def _customize_settings(self, config: xFuserArgs) -> None:
         super()._customize_settings(config)

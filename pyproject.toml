@@ -86,6 +86,11 @@ include-package-data = true
 [tool.setuptools.packages.find]
 where = ["."]
 
+# License files of adapted model code. Named here because a build without setuptools-scm finds no other data files.
+[tool.setuptools.package-data]
+"xfuser.model_executor.models.customized.magi2_base" = ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md", "licenses/*.txt"]
+"xfuser.model_executor.models.magi2" = ["LICENSE"]
+
 [tool.setuptools_scm]
 version_file = "xfuser/__version__.py"
 fallback_version = "0.0.0.dev"

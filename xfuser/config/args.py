@@ -1616,6 +1616,11 @@ class xFuserArgs:
             help="Number of output video frames.",
         )
         parser.add_argument(
+            "--frame_rate",
+            type=float,
+            help="Frame rate to generate the video at, on models that support more than one. Default: the model's.",
+        )
+        parser.add_argument(
             "--prompt",
             type=str,
             nargs="*",

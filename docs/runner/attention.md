@@ -127,13 +127,11 @@ route only the later steps. Ideogram 4.6 samples 12 steps:
 ```bash
 xdit --model Ideogram-4.6 --prompt "A travel poster that reads 'VISIT SALTWICK'" \
     --height 4096 --width 4096 --ulysses_degree 8 --use_torch_compile \
-    --use_hybrid_attn_schedule --num_hybrid_attn_high_precision_steps 6 \
+    --use_hybrid_attn_schedule \
     --hybrid_attn_schedule aiter_bf16,aiter_bf16,aiter_bf16,aiter_bf16,aiter_bf16,aiter_bf16,aiter_bf16_sol,aiter_bf16_sol,aiter_bf16_sol,aiter_bf16_sol,aiter_bf16_sol,aiter_bf16_sol
 ```
 
-The runner requires `--num_hybrid_attn_high_precision_steps` with an explicit
-schedule, but the schedule sets the backends. Ideogram 4 takes the same kind of
-schedule. Without CFG parallelism it runs two transformer forwards per step, so
+Ideogram 4 takes the same kind of schedule. Without CFG parallelism it runs two transformer forwards per step, so
 its list needs two entries per step.
 
 ### FlyDSL FP8 behavior
@@ -178,8 +176,7 @@ For an explicit sequence, use `--hybrid_attn_schedule` with one comma-separated
 backend name per transformer forward. Wan with sequential CFG uses two forwards
 per denoising step, so its list must be twice as long. CFG parallelism removes
 that multiplier. Set `--use_hybrid_attn_schedule` and omit the low/high pair.
-The current loader also requires a resolved endpoint count for explicit lists;
-set `--num_hybrid_attn_high_precision_steps 0` if the model has no default.
+An explicit list needs no `--num_hybrid_attn_high_precision_steps`.
 Neither schedule can also set `--attention_backend`.
 All selected kernels must support the model and parallel layout. An explicit
 cross-attention backend remains fixed; otherwise cross-attention follows the

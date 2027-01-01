@@ -39,6 +39,7 @@ def _category(action: argparse.Action) -> str:
         "height",
         "width",
         "num_frames",
+        "frame_rate",
         "prompt",
         "negative_prompt",
         "num_inference_steps",

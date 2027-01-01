@@ -110,19 +110,7 @@ def test_the_sdma_path_exchanges_over_the_ulysses_group_of_the_sp_group(monkeypa
     monkeypatch.setattr(parallel_state, "_SP", SimpleNamespace(ulysses_group=group))
     groups = []
 
-    def grouped_qkv_attention(
-        attn,
-        hidden_states,
-        norm_rope,
-        *,
-        backend,
-        attention_kwargs,
-        group,
-        pack=None,
-        quant_pack=None,
-        beside=None,
-        x_scale=None,
-    ):
+    def grouped_qkv_attention(attn, hidden_states, norm_rope, *, group, **kwargs):
         groups.append(group)
         return torch.zeros(1, 2, 3, 4)
 
@@ -133,6 +121,76 @@ def test_the_sdma_path_exchanges_over_the_ulysses_group_of_the_sp_group(monkeypa
 
     assert groups == [group]
     assert output.shape == (1, 3, 8)
+
+
+@pytest.mark.parametrize(
+    ("backend", "dtype", "sent"),
+    [("mxfp6", torch.bfloat16, True), ("bf16", torch.bfloat16, False), ("mxfp6", torch.float16, False)],
+)
+def test_the_image_and_the_joint_blocks_send_operands(monkeypatch, backend, dtype, sent):
+    """Both get the RoPE tables' pairs and may take the packed path; the text blocks run whole on every rank."""
+    from xfuser.model_executor.layers import flux3_mxfp6_wire
+
+    config = {**TINY, "num_single_layers": 1, "attention_head_dim": 128, "axes_dims_rope": (32, 32, 32, 32)}
+    wrapper = transformer_flux3.xFuserFlux3Transformer2DWrapper(**config).eval()
+    for module in wrapper.modules():
+        if type(getattr(module, "processor", None)) is transformer_flux3.xFuserFlux3AttnProcessor:
+            module.processor.__class__ = transformer_flux3.xFuserFlux3SdmaAttnProcessor
+    calls = []
+
+    def grouped(attn, hidden_states, norm_rope, *, attention_kwargs, operands, **kwargs):
+        batch, rows = hidden_states.shape[:2]
+        calls.append((attn, operands is not None and operands(batch, rows, attention_kwargs) is not None))
+        return torch.zeros(batch, attn.heads, rows, 128, dtype=hidden_states.dtype)
+
+    # The stage's backend and not the runtime's decides.
+    monkeypatch.setattr(transformer_flux3.xFuserFlux3AttnProcessor, "_backend", lambda self: backend)
+    monkeypatch.setattr(flux3_mxfp6_wire, "serves", lambda backend: backend == "mxfp6")
+    monkeypatch.setattr(transformer_flux3.usp_sdma, "grouped_qkv_attention", grouped)
+    monkeypatch.setattr(transformer_flux3, "attention", lambda query, key, value, **kwargs: query)
+    monkeypatch.setattr(transformer_flux3, "get_ulysses_parallel_group", lambda: None)
+    monkeypatch.setattr(transformer_flux3, "get_sequence_parallel_world_size", lambda: 1)
+    monkeypatch.setattr(transformer_flux3, "get_sequence_parallel_rank", lambda: 0)
+    monkeypatch.setattr(transformer_flux3, "gather_and_unpad", lambda x, pad, dim: x)
+    runtime = SimpleNamespace(get_cross_attention_backend=lambda: None, increment_step_counter=lambda: None)
+    monkeypatch.setattr(transformer_flux3, "get_runtime_state", lambda: runtime)
+    monkeypatch.setitem(globals(), "IMAGE_GRID", (8, 16))
+    wrapper.to(dtype)
+    for module in wrapper.modules():
+        if isinstance(module, torch.nn.RMSNorm):
+            module.float()
+    with torch.no_grad():
+        wrapper(**{k: v.to(dtype) if torch.is_tensor(v) and v.is_floating_point() else v for k, v in _inputs().items()})
+
+    blocks = (*wrapper.mode_blocks["image"], *wrapper.single_transformer_blocks)
+    taken = dict((id(attn), taken) for attn, taken in calls)
+    assert [taken[id(block.attn)] for block in blocks] == [sent] * len(blocks)
+
+
+@pytest.mark.parametrize("tables", [0, 2, 3], ids=["no RoPE", "cos and sin", "and their pairs"])
+def test_a_call_that_sends_its_values_packs_them_with_the_rope_tables(monkeypatch, tables):
+    """`qkv_norm_rope_pack` takes cos and sin, or None; the operands' kernel alone reads the pairs."""
+    rope, packed = tuple(torch.zeros(3, 4) for _ in range(tables)) or None, []
+    monkeypatch.setattr(transformer_flux3, "qkv_norm_rope_pack", lambda qkv, q, k, rope, **kwargs: packed.append(rope))
+    monkeypatch.setattr(transformer_flux3, "serves_fp8", lambda x: True)
+    monkeypatch.setattr(transformer_flux3, "get_ulysses_parallel_group", lambda: None)
+
+    def grouped(attn, hidden_states, norm_rope, *, pack, quant_pack, **kwargs):
+        pack(hidden_states, 4, 128), quant_pack(hidden_states, 4, 128, None, None)
+
+    monkeypatch.setattr(transformer_flux3.usp_sdma, "grouped_qkv_attention", grouped)
+    processor = transformer_flux3.xFuserFlux3SdmaAttnProcessor()
+    monkeypatch.setattr(processor, "_backend", lambda: None)
+    monkeypatch.setattr(processor, "_attention_kwargs", lambda: None)
+    attn = SimpleNamespace(norm_q=None, norm_k=None)
+    assert processor._grouped(attn, torch.zeros(1, 3, 8, dtype=torch.bfloat16), rope) is None
+    assert [None if r is None else len(r) for r in packed] == [None if rope is None else 2] * 2
+
+
+def test_the_sdma_processor_has_the_ranks_agree_on_the_operands():
+    from xfuser.model_executor.layers import flux3_mxfp6_wire
+
+    assert transformer_flux3.xFuserFlux3SdmaAttnProcessor.sdma_resolve is flux3_mxfp6_wire.resolve
 
 
 def _sdma_blocks():

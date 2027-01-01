@@ -182,6 +182,77 @@ def test_a_packed_exchange_carries_three_tensors_of_one_shape():
         ulysses.Exchange.make(2, 1, 2, torch.bfloat16, [3, 2, 2], [1, 1, 1], [(0, 0)] * 3, 1, wire)
 
 
+class _WholeGroups(ulysses.GroupFormat):
+    """A head group in one image: a peer's part is 16 bytes a head and two ranges of it; logs what it is asked for."""
+
+    def __init__(self, log, completes):
+        self.log, self.all_first = log, completes
+
+    def inbox_bytes(self, rows, heads, world):
+        return 100 * heads
+
+    def copies(self, rows, heads, world, sender, receiver):
+        return [(1000 * receiver, 40 * sender, 16 * heads), (1000 * receiver + 500, 40 * sender + 20, rows)]
+
+    def completes(self, rows):
+        return self.all_first
+
+    def complete(self, rows, heads, world, regions):
+        self.log.append(("complete", rows, tuple(heads), tuple(len(region) for region in regions)))
+
+    def attend(self, rows, region, heads, world):
+        self.log.append(("attend", len(region), heads))
+        return torch.zeros(1, heads, world * rows, 2, dtype=torch.bfloat16)
+
+
+def test_a_group_format_has_no_own_region_in_a_capture_that_no_call_came_before(fake, monkeypatch):
+    """The buffers are allocated and mapped outside a capture, by a first call."""
+    transport, group = fake(0)
+    ulysses.register_packed_format("test-first-call", _WholeGroups(transport.log, False))
+    wire = ulysses.PackedWire("test-first-call")
+    exchange = ulysses.Exchange.make(2, 1, 2, torch.bfloat16, [2, 2, 2], [1, 1, 1], [(0, 0)] * 3, 1, wire)
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: True)
+    monkeypatch.setattr(ulysses, "_capturable", lambda group, exchange: "ulysses_inbox" in transport.buffers)
+    with pytest.raises(NotImplementedError):
+        ulysses.own_region(group, exchange, 0)
+    transport.buffer("ulysses_inbox", 4096), transport.buffer("ulysses_outbox", 4096)
+    assert len(ulysses.own_region(group, exchange, 0)) == 100
+
+
+@pytest.mark.parametrize("completes", [False, True])
+def test_a_group_format_sends_each_group_in_one_image(fake, monkeypatch, completes):
+    """One send a group, at the format's ranges; its own part is the producer's. A format that completes the operands
+    gets every group's region behind all input waits, and one that does not attends as soon as a group is in."""
+    transport, group = fake(0)
+    monkeypatch.setattr(ulysses, "_FORMATS", {"whole": _WholeGroups(transport.log, completes)})
+    # Rank 0 of 2, 3 heads per rank in groups of 2 and 1, 4 rows each.
+    exchange = ulysses.Exchange.make(
+        2, 1, 2, torch.bfloat16, [4] * 3, [3] * 3, [(0, 0)] * 3, 2, ulysses.PackedWire("whole")
+    )
+    assert exchange == ulysses.Exchange.decode(exchange.encode(), torch.bfloat16)
+    ulysses.begin(group, exchange)
+    with pytest.raises(ValueError):
+        ulysses.send(group, 0, torch.zeros(1), tensors=(0,))
+    for g in range(2):
+        ulysses.send(group, g, torch.zeros(1))
+    out = ulysses.finish(group, attend=None)
+
+    sends = [
+        ("send", ([[(1000, "ulysses_inbox", base, 16 * h), (1500, "ulysses_inbox", base + 20, 4)]], g))
+        for g, (base, h) in enumerate(((0, 2), (256, 1)))
+    ]
+    attends = [("attend", 200, 2), ("attend", 100, 1)]
+    inputs = [entry for entry in transport.log if entry[0] != "wait" or entry[1] < 2]
+    inputs = [entry for entry in inputs if entry[0] != "send" or entry[1][1] in (0, 1)]
+    waits = [("wait", 0), ("wait", 1)]
+    if completes:
+        expected = [*waits, ("complete", 4, (2, 1), (200, 100)), *attends]
+    else:
+        expected = [waits[0], attends[0], waits[1], attends[1]]
+    assert inputs == [*sends, *expected, ("end",)]
+    assert out.shape == (1, 4, 6, 2)
+
+
 def test_a_step_runs_after_the_last_output_send_and_before_the_waits_for_the_outputs(fake):
     transport, group = fake(0)
     exchange = ulysses.Exchange.make(2, 1, 2, torch.bfloat16, [2, 2, 2], [2, 2, 2], [(0, 0)] * 3, 2)

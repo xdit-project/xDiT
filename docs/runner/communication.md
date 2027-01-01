@@ -118,6 +118,13 @@ time, that needs a kernel that quantizes each group as it packs it (FLUX.3 on
 `gfx950` or `gfx942` with FlyDSL); without one, Q/K/V are projected whole and
 quantized before the exchange. Wan's Q/K-first path quantizes Q/K in its packing
 kernel (`gfx950` with FlyDSL); elsewhere it takes the base path.
+With AITER's MXFP6 attention (`--attention_backend aiter_f6f6`), FLUX.3 converts each
+head group to the attention's MXFP6 operands in the kernel that packs it, so about 0.9
+bytes a value travel and not 2. K is converted as it is: the attention's own conversion
+may take a mean of K across the whole sequence from it first, which no sender has.
+This needs `--ulysses_sdma_overlap_qkv`, kernel-issued sends, `gfx950` and FlyDSL, and
+at least 128 tokens per rank. A sequence that needs padding, and FP8 communication, send
+the group as before.
 While the host issues the SDMA sends (`--ulysses_sdma_kernel_issue off`, or `auto`
 where a kernel cannot issue them), the copies run outside CUDA graphs, because
 host-issued copies cannot replay. A runner that would compile the transformer with

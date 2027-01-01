@@ -75,6 +75,7 @@ def test_the_model_executor_does_not_import_aiter_when_it_loads():
         import xfuser.model_executor.models.transformers.transformer_flux3
         import xfuser.model_executor.models.transformers.transformer_wan
         from xfuser.model_executor.layers import (
+            flux3_mxfp6_wire,
             fp8_linear,
             fused_qk_norm_rope_wan_flydsl,
             fused_qk_rope_flydsl,

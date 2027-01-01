@@ -39,7 +39,8 @@ A call's inputs may instead travel packed (`PackedWire`): Q, K and V each in the
 of a registered format (`register_packed_format`), such as a quantized attention's, which the
 call's attention reads. A packed send is one tensor's staging image, every destination's part in
 the receivers' layout, and its copies are the byte ranges the format gives for this rank. The
-output travels dense as before.
+output travels dense as before. A format may instead pack a whole head group into one image
+(`GroupFormat`): the group goes in one send, and the format attends over what lands.
 
 Ordering needs no barrier after the first call: each rank pushes a call's data only
 once its stream has received every peer's output of its previous call, and a peer
@@ -58,7 +59,7 @@ CUDA graph captured can hold nothing past its end.
 import functools
 import math
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import torch
 import torch.distributed as dist
@@ -132,13 +133,40 @@ class PackedLayout:
     ranges: Tuple[PackedRange, ...]
 
 
-# Formats a packed call can carry, by name: (rank, world, rows, heads, valid_kv_len) -> the
-# layouts of Q, K and V that `rank` fills, with `rows` tokens per rank and `heads` heads before
-# the exchange. Every process registers the same formats in the same order.
-_FORMATS: Dict[str, Callable[[int, int, int, int, Optional[int]], Sequence[PackedLayout]]] = {}
+class GroupFormat:
+    """A packed format whose image holds a head group's Q, K and V together, `rows` rows of each per
+    rank and `heads` heads of the group per rank. The producer of an image writes this rank's own
+    part into its region of the inbox (`own_region`), not into the image."""
+
+    def inbox_bytes(self, rows: int, heads: int, world: int) -> int:
+        """The bytes of a head group's region of a receiver's inbox."""
+        raise NotImplementedError
+
+    def copies(self, rows: int, heads: int, world: int, sender: int, receiver: int) -> Sequence[Tuple[int, int, int]]:
+        """The (byte in the sender's image, byte in the receiver's region, bytes) of a peer's part."""
+        raise NotImplementedError
+
+    def completes(self, rows: int) -> bool:
+        """Whether a call waits for the parts of every group, and runs `complete`, before its first attention."""
+        return False
+
+    def complete(self, rows: int, heads: Sequence[int], world: int, regions: Sequence[torch.Tensor]) -> None:
+        """Finish the operands in every group's region (`heads`: each group's), on the current stream."""
+
+    def attend(self, rows: int, region: torch.Tensor, heads: int, world: int) -> torch.Tensor:
+        """The group's attention output, as an `Attend` returns it, on the current stream."""
+        raise NotImplementedError
 
 
-def register_packed_format(name: str, layouts: Callable[[int, int, int, int, Optional[int]], Sequence[PackedLayout]]):
+# (rank, world, rows, heads, valid_kv_len) -> the layouts of Q, K and V that `rank` fills, with
+# `rows` tokens per rank and `heads` heads before the exchange.
+TensorLayouts = Callable[[int, int, int, int, Optional[int]], Sequence[PackedLayout]]
+
+# Formats a packed call can carry, by name. Every process registers the same formats in the same order.
+_FORMATS: Dict[str, Union[TensorLayouts, GroupFormat]] = {}
+
+
+def register_packed_format(name: str, layouts: Union[TensorLayouts, GroupFormat]):
     """Make format `name` available to packed calls; registering a name again keeps the first."""
     _FORMATS.setdefault(name, layouts)
 
@@ -266,6 +294,12 @@ class Exchange:
     def out_offsets(self) -> List[int]:
         return _prefix([self.world * self.batch * self.out_block_elems(g) for g in range(self.groups)])
 
+    @property
+    def group_format(self) -> Optional[GroupFormat]:
+        """The format that packs the call's head groups whole, if it has one."""
+        found = None if self.wire is None else _FORMATS[self.wire.format]
+        return found if isinstance(found, GroupFormat) else None
+
     def packed(self, g: int, rank: int):
         """A packed exchange's Q, K and V layouts of group g's buffers that `rank` fills."""
         return self.wire.layouts(rank, self.world, self.rows[0], self.world * self.sizes[g][0])
@@ -378,9 +412,15 @@ def reset() -> None:
     _state_keys.clear()
 
 
+_NO_PACKED_RCCL = "a packed SDMA Ulysses call has no RCCL fallback; run one call outside a capture"
+
+
 def _buffer_bytes(ex: Exchange):
     """The element size, and the bytes the exchange needs of the inbox and of the outbox."""
     elt = torch.empty((), dtype=ex.dtype).element_size()
+    if ex.group_format is not None:
+        base, nbytes = _group_region(ex, ex.groups - 1)
+        return elt, base + _align(nbytes), ex.out_offsets[-1] * elt
     if ex.wire is not None:
         return elt, ex.packed_offsets[1], ex.out_offsets[-1] * elt
     inbox = ex.inbox_offsets[-1][-1] * elt + ex.inbox_elems(ex.groups - 1, ex.tensors - 1) * elt
@@ -403,8 +443,32 @@ def _capturable(process_group: dist.ProcessGroup, ex: Exchange) -> bool:
     return g.has_buffer("ulysses_inbox", inbox) and g.has_buffer("ulysses_outbox", outbox)
 
 
+def _group_region(ex, gi):
+    """(offset, bytes) of group gi's region of the inbox, for a group format."""
+    sizes = [ex.group_format.inbox_bytes(ex.rows[0], h, ex.world) for h, *_ in ex.sizes[: gi + 1]]
+    return sum(map(_align, sizes[:-1])), sizes[-1]
+
+
+def own_region(process_group: dist.ProcessGroup, ex: Exchange, gi: int) -> torch.Tensor:
+    """This rank's region of the inbox for group gi of a group format, on a transport whose sends a kernel issues. The
+    producer of the group's image writes this rank's own part there: on the stream, so after the last call's attention,
+    which read the region."""
+    if torch.cuda.is_current_stream_capturing() and not _capturable(process_group, ex):
+        raise NotImplementedError(_NO_PACKED_RCCL)
+    inbox, _, _ = _buffers(transport.group_for(process_group, True), ex)
+    base, nbytes = _group_region(ex, gi)
+    return inbox.local[base : base + nbytes]
+
+
 def _in_copies(g, ex, gi, tensors, inbox, elt):
     """Per peer, the copies of group gi's `tensors` from their packed tensor into the peer's inbox."""
+    if ex.group_format is not None:
+        base, _ = _group_region(ex, gi)
+        rows, heads = ex.rows[0], ex.sizes[gi][0]
+        return [
+            [(src, inbox, base + dst, n) for src, dst, n in ex.group_format.copies(rows, heads, ex.world, g.rank, p)]
+            for p in g.peers
+        ]
     if ex.wire is not None:
         return [_packed_copies(ex, gi, tensors, g.rank, p, inbox) for p in g.peers]
     r, b, d = g.rank, ex.batch, ex.head_dim
@@ -471,7 +535,7 @@ def begin(process_group: dist.ProcessGroup, exchange: Exchange, rccl: bool = Fal
             else:
                 logger.info(f"CUDA graphs capture the SDMA Ulysses calls of group ranks {ranks}")
     if rccl and exchange.wire is not None:
-        raise NotImplementedError("a packed SDMA Ulysses call has no RCCL fallback; run one call outside a capture")
+        raise NotImplementedError(_NO_PACKED_RCCL)
     if rccl:
         state.open = _Call(exchange, None)
         return
@@ -496,8 +560,8 @@ def send(
     tensors = tuple(range(c.next_tensor, ex.tensors)) if tensors is None else tuple(tensors)
     if not tensors or tensors != tuple(range(c.next_tensor, c.next_tensor + len(tensors))) or tensors[-1] >= ex.tensors:
         raise ValueError(f"group {gi}: send its tensors in order from {c.next_tensor}; got {tensors}")
-    if ex.wire is not None and len(tensors) != 1:
-        raise ValueError("a packed call sends each tensor's staging image on its own")
+    if ex.wire is not None and len(tensors) != (1 if ex.group_format is None else ex.tensors):
+        raise ValueError("a packed call sends each of its format's staging images on its own")
     last = tensors[-1] == ex.tensors - 1
     if c.rccl:
         c.parts.append(packed)
@@ -525,6 +589,8 @@ def send(
 
 def _copy_own(g, ex, gi, tensors, packed, inbox):
     """This rank's own blocks of a send, on the stream."""
+    if ex.group_format is not None:
+        return  # its producer wrote them (`own_region`)
     if ex.wire is not None:
         for src, _, dst, nbytes in _packed_copies(ex, gi, tensors, g.rank, g.rank, inbox):
             inbox.local[dst : dst + nbytes].copy_(packed[src : src + nbytes])
@@ -604,9 +670,20 @@ def finish(
     inbox, outbox, elt = _buffers(g, ex)
     stream = torch.cuda.current_stream()
     held = []
+    completes = ex.group_format is not None and ex.group_format.completes(ex.rows[0])
+    if completes:
+        for gi in range(G):
+            c.call.wait(gi, stream)
+        regions = [inbox.local[base : base + n] for base, n in (_group_region(ex, gi) for gi in range(G))]
+        ex.group_format.complete(ex.rows[0], [h for h, *_ in ex.sizes], P, regions)
     for gi in range(G):
-        c.call.wait(gi, stream)
-        if ex.wire is not None:
+        if not completes:
+            c.call.wait(gi, stream)
+        if ex.group_format is not None:
+            base, nbytes = _group_region(ex, gi)
+            region = inbox.local[base : base + nbytes]
+            out = ex.group_format.attend(ex.rows[0], region, ex.sizes[gi][0], P).transpose(1, 2)
+        elif ex.wire is not None:
             out = attend(*_packed_views(ex, gi, inbox), heads=ex.sizes[gi][0]).transpose(1, 2)
         else:
             out = attend(*_dense_views(ex, gi, inbox, local)).transpose(1, 2)

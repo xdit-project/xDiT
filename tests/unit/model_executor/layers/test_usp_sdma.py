@@ -459,6 +459,15 @@ def test_prepare_swaps_registered_processors_in_place(monkeypatch, registered):
     assert type(other) is SimpleNamespace
 
 
+def test_prepare_has_the_ranks_agree_on_what_a_processor_needs(monkeypatch, registered):
+    _ulysses_a2a(monkeypatch, "sdma", 2, overlap_qkv=True)
+    monkeypatch.setattr(usp_sdma, "_prepare_grouped_qkv", lambda attn, world: True)
+    resolved = []
+    monkeypatch.setattr(_SdmaProcessor, "sdma_resolve", staticmethod(lambda: resolved.append(True)), raising=False)
+    usp_sdma.prepare(_pipe((_Processor("joint"), False)), ["transformer"], cpu_offload=False)
+    assert resolved == [True]
+
+
 def test_sdma_processors_add_no_state():
     class WithState(_Processor):
         def __init__(self):

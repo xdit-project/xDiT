@@ -25,7 +25,7 @@ from xfuser.core.distributed import (
 )
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.logger import init_logger, log_once
-from xfuser.model_executor.layers import fp8_per_token_ln_modulate, usp_sdma
+from xfuser.model_executor.layers import flux3_mxfp6_wire, fp8_per_token_ln_modulate, usp_sdma
 from xfuser.model_executor.layers.fp8_per_token_linear import xFuserFP8PerTokenLinear
 from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import qkv_norm_rope_pack, serves_fp8
 from xfuser.model_executor.layers.usp import USP, attention
@@ -148,8 +148,8 @@ class xFuserFlux3AttnProcessor:
         key = attn.norm_k(key.float())
 
         if image_rotary_emb is not None:
-            query = apply_rotary_emb(query, image_rotary_emb, sequence_dim=1)
-            key = apply_rotary_emb(key, image_rotary_emb, sequence_dim=1)
+            query = apply_rotary_emb(query, image_rotary_emb[:2], sequence_dim=1)
+            key = apply_rotary_emb(key, image_rotary_emb[:2], sequence_dim=1)
         return query.to(value.dtype), key.to(value.dtype), value
 
 
@@ -160,8 +160,8 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
     The QK norm and RoPE act per head, so Q/K/V are projected one head group at a time and
     each group's exchange overlaps the next group's projection
     (usp_sdma.grouped_qkv_attention). With FlyDSL, one kernel per group norms and rotates Q/K
-    and writes them, with V, straight into the group's send buffer. Calls that path does not
-    cover take the base path.
+    and writes them, with V, straight into the group's send buffer: for AITER's MXFP6 attention
+    as the operands it reads (flux3_mxfp6_wire). Calls that path does not cover take the base path.
 
     The block's feed-forward reads the attention's input, so a block that `prepare` set up
     (`_feed_forward_beside_attention`) issues it during the exchange
@@ -171,6 +171,7 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
     """
 
     sdma_grouped_qkv = True
+    sdma_resolve = staticmethod(flux3_mxfp6_wire.resolve)
 
     def __call__(
         self,
@@ -211,6 +212,11 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
     def _grouped(self, attn, hidden_states, image_rotary_emb, beside=None, x_scale=None):
         """The attention's output on the grouped path (with `beside`'s as well), or None. ``x_scale``: as
         `attention_and_feed_forward`'s."""
+        tables, pairs = image_rotary_emb, None
+        if image_rotary_emb is not None and len(image_rotary_emb) == 3:
+            tables, pairs = image_rotary_emb[:2], image_rotary_emb[2]
+        # The operands' kernel reads bf16.
+        packs = pairs is not None and (x_scale is not None or hidden_states.dtype == torch.bfloat16)
         grouped = usp_sdma.grouped_qkv_attention(
             attn,
             hidden_states,
@@ -219,14 +225,14 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
             attention_kwargs=self._attention_kwargs(),
             group=get_ulysses_parallel_group(),
             pack=lambda qkv, world, head_dim: qkv_norm_rope_pack(
-                qkv, attn.norm_q, attn.norm_k, image_rotary_emb, world=world, head_dim=head_dim
+                qkv, attn.norm_q, attn.norm_k, tables, world=world, head_dim=head_dim
             ),
             quant_pack=(
                 lambda qkv, world, head_dim, scales, dtype: qkv_norm_rope_pack(
                     qkv,
                     attn.norm_q,
                     attn.norm_k,
-                    image_rotary_emb,
+                    tables,
                     world=world,
                     head_dim=head_dim,
                     scales=scales,
@@ -235,6 +241,7 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
             )
             if serves_fp8(hidden_states)
             else None,
+            operands=(lambda *call: flux3_mxfp6_wire.operands(attn, pairs, *call)) if packs else None,
             beside=beside,
             x_scale=x_scale,
         )
@@ -494,8 +501,17 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
             return self._modulation(f"joint.content_mod{index}", mod_row, length)
         return torch.cat([mod_row.expand(-1, overlap, -1) for _, mod_row, overlap in pieces], dim=1)
 
-    def _rotary(self, name: str, rotary_emb: Tuple[torch.Tensor, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
-        return self._block_inputs(f"{name}.cos", rotary_emb[0]), self._block_inputs(f"{name}.sin", rotary_emb[1])
+    def _rotary(
+        self, name: str, rotary_emb: Tuple[torch.Tensor, torch.Tensor], processor: xFuserFlux3AttnProcessor
+    ) -> Tuple[torch.Tensor, ...]:
+        """The cos and sin tables as block inputs, and for a processor that may send MXFP6 operands
+        their `flux3_mxfp6_wire.rope_pairs`, made once per call."""
+        tables = self._block_inputs(f"{name}.cos", rotary_emb[0]), self._block_inputs(f"{name}.sin", rotary_emb[1])
+        sends = isinstance(processor, xFuserFlux3SdmaAttnProcessor) and not processor.local
+        if not sends or not flux3_mxfp6_wire.serves(processor._backend()):
+            return tables
+        pairs = self._step_constants(f"{name}.rope_pairs", tuple(rotary_emb), flux3_mxfp6_wire.rope_pairs)
+        return *tables, self._block_inputs(f"{name}.pairs", pairs)
 
     def _rotary_chunk(
         self, name: str, rotary_emb: Tuple[torch.Tensor, torch.Tensor], sp_rank: int, sp_world_size: int, pad: int
@@ -592,7 +608,7 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
             rotary_emb = self._rotary_chunk(name, rotary_emb, sp_rank, sp_world_size, pad)
 
         temb_mod = self._modulation(f"{name}.mod", mod_row, hidden_states.shape[1])
-        rotary_emb = self._rotary(name, rotary_emb)
+        rotary_emb = self._rotary(name, rotary_emb, processor)
         for block in blocks:
             hidden_states = block(hidden_states, temb_mod, rotary_emb)
         return hidden_states if local or not gather else gather_and_unpad(hidden_states, pad, dim=1)
@@ -768,7 +784,9 @@ class xFuserFlux3Transformer2DWrapper(Flux3Transformer2DModel):
             # trees track which outputs of a recorded graph stay alive.
             hidden_states = streams = None
         joint_rotary_emb = self._rotary(
-            "joint", self._rotary_chunk("joint", joint_rotary_emb, sp_rank, sp_world_size, pad)
+            "joint",
+            self._rotary_chunk("joint", joint_rotary_emb, sp_rank, sp_world_size, pad),
+            self._joint_processor,
         )
 
         # Text tokens of this rank's chunk: the leading part, possibly none.

@@ -50,6 +50,14 @@ def test_base_rejects_invalid_negative_prompt_before_loading_media(tmp_path, neg
         _runner(tmp_path, "Lite").preprocess_args(args)
 
 
+@pytest.mark.parametrize("call", ["preprocess_args", "run", "profile"])
+def test_frame_rate_is_refused_although_the_runner_has_its_own_checks(tmp_path, call):
+    """It saves at 25 fps. Its `_validate_args` replaces the shared one."""
+    args = {"input_images": ["ref.png"], "input_audio": "speech.wav", "frame_rate": 12.0}
+    with pytest.raises(ValueError, match="does not support --frame_rate 12"):
+        getattr(_runner(tmp_path), call)(args)
+
+
 def test_unsupported_dataset_is_rejected_before_opening_csv(tmp_path):
     with pytest.raises(ValueError, match="dataset"):
         _runner(tmp_path).preprocess_args({"dataset_path": str(tmp_path / "missing.csv")})

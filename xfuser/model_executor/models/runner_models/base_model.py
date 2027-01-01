@@ -433,22 +433,17 @@ class DiffusionOutput:
 
     @classmethod
     def from_outputs(cls, outputs: List["DiffusionOutput"], output_type: str) -> "DiffusionOutput":
-        if output_type == "image":
-            args_list = []
-            all_images = []
-            for out in outputs:
-                all_images.extend(out.images)
-                args_list.extend(out.pipe_args)
-            return DiffusionOutput(images=all_images, pipe_args=args_list)
-        elif output_type == "video":
-            all_videos = []
-            args_list = []
-            for out in outputs:
-                all_videos.extend(out.videos)
-                args_list.extend(out.pipe_args)
-            return DiffusionOutput(videos=all_videos, pipe_args=args_list)
-        else:
+        fields = {"image": "images", "video": "videos"}
+        if output_type not in fields:
             raise NotImplementedError(f"DiffusionOutput does not support output type: {output_type}")
+        items, args_list = [], []
+        for out in outputs:
+            batch = getattr(out, fields[output_type])
+            if batch is None or len(batch) == 0:
+                continue  # a rank or a batch without output: its arguments would go to a later item
+            items.extend(batch)
+            args_list.extend(out.pipe_args)
+        return DiffusionOutput(**{fields[output_type]: items}, pipe_args=args_list)
 
     def to_model_output(self, fps: Optional[float] = None) -> "ModelOutput":
         """The same outputs as typed items, for the v2 interface.
@@ -556,6 +551,9 @@ class xFuserModel(abc.ABC):
     attention_kv_heads: Optional[int] = None
     # Z-Image pads Q/K/V heads, so divisibility of its real heads is not required.
     supports_ulysses_head_padding: bool = False
+
+    # The frame rates --frame_rate can select. Empty: the model generates at settings.fps only.
+    frame_rates: Tuple[float, ...] = ()
 
     # Lowest diffusers release this model is expected to run on, used only to name an
     # upgrade target when a load fails. It never gates a load, so a value above the
@@ -1711,6 +1709,7 @@ class xFuserModel(abc.ABC):
         the first timed output and sets the failure count at which the failure
         handler starts being called.
         """
+        self._validate_frame_rate(input_args)
         self._validate_args(input_args)
         input_args = self._split_prompts_for_dp(input_args)
         timings = []
@@ -1879,6 +1878,7 @@ class xFuserModel(abc.ABC):
     @torch.inference_mode()
     def profile(self, input_args: dict) -> Tuple[DiffusionOutput, list, torch.profiler.profiler.profile]:
         """Profile the model execution"""
+        self._validate_frame_rate(input_args)
         self._validate_args(input_args)
         input_args = self._split_prompts_for_dp(input_args)
 
@@ -1936,6 +1936,7 @@ class xFuserModel(abc.ABC):
         if negative_prompt and isinstance(negative_prompt, list) and len(negative_prompt) == 1:
             args["negative_prompt"] = negative_prompt[0]
 
+        self._validate_frame_rate(args)
         args = self._preprocess_args_images(args)
         return args
 
@@ -2271,6 +2272,17 @@ class xFuserModel(abc.ABC):
             real_outputs = [o for o in gather_list if o is not None]
             return DiffusionOutput.from_outputs(real_outputs, self.settings.model_output_type)
         return None
+
+    def _validate_frame_rate(self, input_args: dict) -> None:
+        """Refuse a --frame_rate the model does not generate at. Not part of `_validate_args`, which a runner can replace:
+        one that ignored the option would save the clip at its own rate."""
+        frame_rate = input_args.get("frame_rate")
+        if frame_rate is not None and frame_rate not in self.frame_rates:
+            rates = " or ".join(f"{rate:g}" for rate in self.frame_rates)
+            raise ValueError(
+                f"Model {self.settings.model_name} does not support --frame_rate {frame_rate:g}"
+                + (f"; it generates at {rates} fps." if rates else ".")
+            )
 
     def _validate_args(self, input_args: dict) -> None:
         """Validate input arguments. Can be overridden by subclasses."""

@@ -24,7 +24,7 @@ _AITER_FP8_PER_TOKEN_APIS = ("hipb_create_extension", "hipb_mm", "pertoken_quant
 
 
 def aiter_fp8_per_token_reason() -> Optional[str]:
-    """None where FP8 linears run AITER's per-token GEMM on hipBLASLt, else why they do not."""
+    """None where FP8 linears run AITER's per-token GEMMs, else why they do not."""
     if not _is_hip():
         return "AITER per-token FP8 requires ROCm"
     if not PACKAGES_CHECKER.packages_info.get("has_aiter", False):

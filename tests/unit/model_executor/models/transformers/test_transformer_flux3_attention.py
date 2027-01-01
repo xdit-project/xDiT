@@ -5,6 +5,7 @@ runs on the cross-attention backend. The joint stage marks the prompt's keys and
 such a backend, with one mask tensor per shape. Each forward advances the per-step schedules once.
 """
 
+import copy
 from types import SimpleNamespace
 
 import pytest
@@ -201,6 +202,60 @@ def test_set_up_blocks_compute_what_diffusers_blocks_do(monkeypatch):
     assert calls == [True, True], "each block hands its feed-forward to the grouped path"
     for a, e in zip(actual, expected):
         torch.testing.assert_close(a, e, rtol=0, atol=0)
+
+
+_HOOKS = {
+    "a hook on the linear": lambda ff: ff.linear_in.register_forward_hook(_no_hook),
+    "a pre-hook on the linear": lambda ff: ff.linear_in.register_forward_pre_hook(_no_hook),
+    "a wrapped forward of the linear": lambda ff: setattr(ff.linear_in, "forward", ff.linear_in.forward),
+    "a hook on the activation": lambda ff: ff.act_fn.register_forward_hook(_no_hook),
+    "a hook inside the activation": lambda ff: ff.act_fn.gate_fn.register_forward_hook(_no_hook),
+    "another linear": lambda ff: setattr(ff, "linear_in", copy.copy(ff.linear_in)),
+    "another activation": lambda ff: setattr(ff, "act_fn", copy.copy(ff.act_fn)),
+}
+
+
+@pytest.mark.parametrize("hooked", [None, *_HOOKS])
+def test_a_set_up_block_runs_its_fp8_gate_up_and_swiglu_in_one_launch(monkeypatch, hooked):
+    """The launch replaces the linear and the activation after it, unless something hooks or replaces one of them."""
+    from xfuser.model_executor.layers import fp8_per_token_linear as fp8
+
+    launches = []
+
+    def gemm(x, weight, x_scale, weight_scale, swiglu=False):
+        launches.append(swiglu)
+        out = x.float() @ weight.float().t() * weight_scale
+        if swiglu:
+            gate, up = out.chunk(2, dim=-1)
+            out = torch.nn.functional.silu(gate) * up
+        return out.bfloat16()
+
+    monkeypatch.setattr(fp8, "_hipblaslt", lambda: None)
+    monkeypatch.setattr(fp8, "_quantize_rows", lambda: lambda x, quant_dtype: (x, None))
+    monkeypatch.setattr(fp8, "_four_wave_gemm", lambda: gemm)
+    monkeypatch.setattr(fp8, "takes_four_waves", lambda rows, weight: True)
+    monkeypatch.setattr(transformer_flux3.usp_sdma, "grouped_qkv_attention", _grouped_in_one_piece([]))
+    monkeypatch.setattr(transformer_flux3, "get_ulysses_parallel_group", lambda: None)
+    block, _ = _sdma_blocks()
+    block.bfloat16()
+    linear = block.ff.linear_in
+    quantized = fp8.xFuserFP8PerTokenLinear(linear.in_features, linear.out_features, bias=False)
+    quantized.weight_fp8 = nn.Parameter(linear.weight.detach(), requires_grad=False)
+    quantized.register_buffer("weight_scale", torch.rand(1, linear.out_features) + 0.5)
+    block.ff.linear_in = quantized
+    generator = torch.Generator().manual_seed(1)
+    x, mod = (torch.randn(1, *shape, generator=generator).bfloat16() for shape in ((6, 32), (1, 96)))
+    rotary = (torch.randn(6, 16, generator=generator), torch.randn(6, 16, generator=generator))
+    with torch.no_grad():
+        expected = type(block).forward(block, x, mod, rotary)
+        assert transformer_flux3._feed_forward_beside_attention(block)
+        if hooked:
+            _HOOKS[hooked](block.ff)
+        launches.clear()
+        actual = block(x, mod, rotary)
+    assert launches == [hooked is None]
+    # The launch keeps the product in float32 up to the SwiGLU; the linear rounds it to bf16 first.
+    torch.testing.assert_close(actual, expected, rtol=0.02, atol=0.02)
 
 
 def _no_hook(*args):

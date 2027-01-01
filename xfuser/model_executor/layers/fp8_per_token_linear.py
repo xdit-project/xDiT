@@ -1,17 +1,19 @@
-"""FP8 linear with one scale per activation row and weight output channel, on hipBLASLt (AITER hipb_mm).
+"""FP8 linear with one scale per activation row and weight output channel, on hipBLASLt (AITER hipb_mm)
+or AITER's 4-wave FlyDSL kernel.
 
 The weight is quantized once at load, one scale per output channel. Each call quantizes its input with
-one scale per row (token) and runs hipBLASLt's row-scaled FP8 GEMM through AITER's hipb_mm. The
-quantization and the GEMM are one custom op, so torch.compile keeps both in the compiled region.
+one scale per row (token) and runs a row-scaled FP8 GEMM: AITER's 4-wave kernel where the product fills
+the GPU with that kernel's blocks, else hipBLASLt through AITER's hipb_mm. Both read the same weight.
+The quantization and the GEMM are one custom op, so torch.compile keeps both in the compiled region.
 """
 
 import functools
-from typing import Optional
+from typing import Callable, Optional
 
 import torch
 import torch.nn as nn
 
-from xfuser.core.utils.aiter_imports import require_aiter
+from xfuser.core.utils.aiter_imports import load_aiter, require_aiter
 from xfuser.model_executor.layers.fp8_linear import _rehome_sentinel
 
 # hipb_mm's row-scaled FP8 GEMM refuses other shapes (AITER gradlib/csrc/hipbsolgemm.cu: N >= 16,
@@ -45,6 +47,44 @@ def _hipblaslt():
     return aiter
 
 
+# The 4-wave kernel computes 256 x 256 blocks of the output, one to a compute unit (CU), and a CU that has
+# finished one takes the next. It is the faster GEMM where the last round of blocks leaves few CUs idle:
+# measured on MI355X over the shapes of Wan, FLUX and Z-Image, from 0.7 of the CUs' time on.
+_BLOCK, _LEAST_FILL = 256, 0.7
+# It addresses the operands and the bf16 output with signed 32-bit byte offsets, and raises for larger ones.
+_BYTE_LIMIT = 2**31
+
+
+@functools.lru_cache(maxsize=1)
+def _four_wave_gemm() -> Optional[Callable]:
+    """AITER's 4-wave GEMM of FP8 rows and a row-major weight, or None where this AITER has none."""
+    module = load_aiter("aiter.ops.flydsl.gemm_a8w8_bpreshuffle_4wave")
+    return getattr(module, "gemm_a8w8_4wave", None)
+
+
+@torch.compiler.assume_constant_result
+def _has_four_wave_gemm() -> bool:
+    """A constant for Dynamo, which would trace into `_four_wave_gemm`'s import and warn about its cache."""
+    return _four_wave_gemm() is not None
+
+
+def fills_the_gpu(rows: int, out_features: int, cus: int) -> bool:
+    """Whether [rows, out_features] is at least `_LEAST_FILL` of the blocks that `cus` CUs compute in the
+    rounds it takes."""
+    blocks = -(-rows // _BLOCK) * -(-out_features // _BLOCK)
+    return rows * out_features >= _LEAST_FILL * _BLOCK**2 * cus * -(-blocks // cus)
+
+
+def takes_four_waves(rows: int, weight: torch.Tensor) -> bool:
+    """Whether the GEMM of `rows` rows and an FP8 [N, K] weight runs on AITER's 4-wave kernel."""
+    out_features, in_features = weight.shape
+    if in_features % 128 or in_features < 256 or not weight.is_cuda or not _has_four_wave_gemm():
+        return False
+    if rows == 0 or max(2 * rows * out_features, rows * in_features, out_features * in_features) >= _BYTE_LIMIT:
+        return False
+    return fills_the_gpu(rows, out_features, torch.cuda.get_device_properties(weight.device).multi_processor_count)
+
+
 def quantize_weight(weight: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """FP8 [N, K] weight and its float32 [1, N] scales, one per output channel."""
     aiter = require_aiter()
@@ -63,6 +103,8 @@ def _fp8_per_token_gemm(
     aiter = _hipblaslt()
     if x_scale is None:
         x, x_scale = _quantize_rows()(x, quant_dtype=weight.dtype)
+    if takes_four_waves(x.shape[0], weight):
+        return _four_wave_gemm()(x, weight, x_scale, weight_scale)
     return aiter.hipb_mm(
         x,
         weight.t(),
@@ -78,6 +120,23 @@ def _(
     x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor, x_scale: Optional[torch.Tensor] = None
 ) -> torch.Tensor:
     return x.new_empty((x.shape[0], weight.shape[0]), dtype=torch.bfloat16)
+
+
+@torch.library.custom_op("xfuser::fp8_per_token_gemm_swiglu", mutates_args=())
+def _fp8_per_token_gemm_swiglu(
+    x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor, x_scale: Optional[torch.Tensor] = None
+) -> torch.Tensor:
+    """silu(gate) * up, [M, N / 2] bf16, of what fp8_per_token_gemm gives, gate and up being its halves."""
+    if x_scale is None:
+        x, x_scale = _quantize_rows()(x, quant_dtype=weight.dtype)
+    return _four_wave_gemm()(x, weight, x_scale, weight_scale, swiglu=True)
+
+
+@_fp8_per_token_gemm_swiglu.register_fake
+def _(
+    x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor, x_scale: Optional[torch.Tensor] = None
+) -> torch.Tensor:
+    return x.new_empty((x.shape[0], weight.shape[0] // 2), dtype=torch.bfloat16)
 
 
 def fp8_per_token_linear(
@@ -110,7 +169,7 @@ def gather_rows(linears, rows: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor
 
 class xFuserFP8PerTokenLinear(nn.Module):
     """Drop-in BF16 nn.Linear: FP8 weight with a scale per output channel, FP8 input with a scale per
-    row, hipBLASLt GEMM.
+    row, on hipBLASLt or AITER's 4-wave kernel.
 
     ``weight`` is a 0-element sentinel of the original dtype outside the parameters and buffers, as in
     xFuserFP8BlockScaleLinear: code that reads ``linear.weight.dtype`` sees bf16.
@@ -160,3 +219,37 @@ class xFuserFP8PerTokenLinear(nn.Module):
 
     def extra_repr(self) -> str:
         return f"in_features={self.in_features}, out_features={self.out_features}, bias={self.bias is not None}"
+
+
+class FP8PerTokenSwiGLU(nn.Module):
+    """A gate-up FP8 linear and the SwiGLU module after it, `silu(gate) * up`, in one launch of AITER's 4-wave
+    GEMM, on the linear's own weight. For the calls that `takes` accepts."""
+
+    def __init__(self, linear: xFuserFP8PerTokenLinear, activation: nn.Module) -> None:
+        super().__init__()
+        self.linear, self.activation, self.out_features = linear, activation, linear.out_features // 2
+
+    def takes(
+        self,
+        input: torch.Tensor,
+        linear: nn.Module,
+        activation: nn.Module,
+        input_scale: Optional[torch.Tensor] = None,
+    ) -> bool:
+        """Whether this launch computes `activation(linear(input, input_scale))`. It would run no hook, no wrapped
+        forward and no module put in the place of the two it was made for."""
+        if linear is not self.linear or activation is not self.activation:
+            return False
+        for module in (linear, *activation.modules()):
+            if module._forward_hooks or module._forward_pre_hooks or "forward" in vars(module):
+                return False
+        if input_scale is None and input.dtype != torch.bfloat16:
+            return False
+        return takes_four_waves(input.shape[:-1].numel(), self.linear.weight_fp8)
+
+    def forward(self, input: torch.Tensor, input_scale: Optional[torch.Tensor] = None) -> torch.Tensor:
+        x = input.reshape(-1, input.shape[-1]).contiguous()
+        output = torch.ops.xfuser.fp8_per_token_gemm_swiglu(
+            x, self.linear.weight_fp8, self.linear.weight_scale, input_scale
+        )
+        return output.view(*input.shape[:-1], self.out_features)

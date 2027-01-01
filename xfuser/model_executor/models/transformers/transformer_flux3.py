@@ -12,6 +12,7 @@ from diffusers.models.transformers.transformer_flux3 import (
     Flux3FeedForward,
     Flux3ModeTransformerBlock,
     Flux3SingleTransformerBlock,
+    Flux3SwiGLU,
     Flux3Transformer2DModel,
     _get_qkv_projections,
 )
@@ -26,7 +27,7 @@ from xfuser.core.distributed import (
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.logger import init_logger, log_once
 from xfuser.model_executor.layers import fp8_per_token_ln_modulate, usp_sdma
-from xfuser.model_executor.layers.fp8_per_token_linear import xFuserFP8PerTokenLinear
+from xfuser.model_executor.layers.fp8_per_token_linear import FP8PerTokenSwiGLU, xFuserFP8PerTokenLinear
 from xfuser.model_executor.layers.fused_qkv_norm_rope_flux3_flydsl import qkv_norm_rope_pack, serves_fp8
 from xfuser.model_executor.layers.usp import USP, attention
 from xfuser.model_executor.models.transformers.transformers_utils import (
@@ -201,6 +202,9 @@ class xFuserFlux3SdmaAttnProcessor(xFuserFlux3AttnProcessor):
 
             def beside(token):
                 # Flux3FeedForward.forward: the gate-up GEMM after the last send, the down GEMM in finish.
+                fused = getattr(ff, "_xfuser_swiglu", None)
+                if fused is not None and fused.takes(hidden_states, ff.linear_in, ff.act_fn, x_scale):
+                    return ff.linear_out, usp_sdma.after(token, fused, hidden_states, x_scale)
                 return ff.linear_out, ff.act_fn(usp_sdma.after(token, ff.linear_in, hidden_states, x_scale))
 
             grouped = self._grouped(attn, hidden_states, image_rotary_emb, beside, x_scale)
@@ -332,8 +336,14 @@ def _feed_forward_beside_attention(block) -> bool:
         return False
     if getattr(block.attn, "_xfuser_sdma_qkv_layout", None) is None:
         return False
-    usp_sdma.order(block.ff.linear_in)
-    usp_sdma.order(block.ff.linear_out)
+    ff = block.ff
+    usp_sdma.order(ff.linear_in)
+    usp_sdma.order(ff.linear_out)
+    gate_up, swiglu = ff.linear_in, ff.act_fn
+    if type(gate_up) is xFuserFP8PerTokenLinear and gate_up.bias is None and type(swiglu) is Flux3SwiGLU:
+        # Not a submodule: its linear and activation are the feed-forward's own.
+        ff.__dict__["_xfuser_swiglu"] = FP8PerTokenSwiGLU(gate_up, swiglu)
+        usp_sdma.order(ff._xfuser_swiglu)
     _bind_forward(block)
     return True
 

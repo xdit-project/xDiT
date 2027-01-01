@@ -13,7 +13,7 @@ packages and hardware:
 
 | Format | Hardware and backend requirements |
 | --- | --- |
-| FP8 | With AITER installed: block-scale FP8 on RDNA 4 (`gfx1200`/`gfx1201`), and per-token FP8 on hipBLASLt for the transformer on `gfx950` unless it compiles without CUDA graphs (see below). Otherwise torchao, with per-row scales on `gfx942`. CUDA FP8 requires compute capability 8.9 or newer. |
+| FP8 | With AITER installed: block-scale FP8 on RDNA 4 (`gfx1200`/`gfx1201`), and per-token FP8 for the transformer on `gfx950` unless it compiles without CUDA graphs (see below), on hipBLASLt or, for the products that fill the GPU with its blocks, on AITER's 4-wave kernel where the installed AITER has it. Otherwise torchao, with per-row scales on `gfx942`. CUDA FP8 requires compute capability 8.9 or newer. |
 | FP4 | AITER MXFP4 on ROCm `gfx950`/`gfx1250`, or torchao NVFP4 on CUDA compute capability 10.0 or newer. RDNA 4 does not support this path. |
 | FP6 / A6W4 | Supported Wan runners on ROCm `gfx950` with the corresponding AITER ASM kernels. A6W4 requires eager, GPU-resident loading. |
 | INT8 | torchao on CUDA, declared by Z-Image and Z-Image-Turbo; AITER's 4-wave INT8 GEMM on ROCm `gfx950`, declared by Wan2.2 T2V. A model runs INT8 only on the platform whose backend it declares. Linear layers the backend cannot take remain unquantized. |

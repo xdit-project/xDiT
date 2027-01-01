@@ -114,6 +114,33 @@ xdit --model Wan2.2-Distilled-I2V \
     --ulysses_degree 8
 ```
 
+## Image-to-video streams (CausalWan)
+
+CausalWan generates image-to-video autoregressively, in blocks of three latent frames
+(12 frames at 16 fps), on one GPU. With a
+[v2 config and a request file](typed_models.md), a request returns the whole video,
+and a session returns one block per step as soon as the block is finished. A step can
+carry a new prompt for the blocks that have not started.
+
+```yaml
+version: 2
+model: CausalWan
+```
+
+```json
+[
+  {"prompt": "A car drives along a coastal road.", "image": "first_frame.jpg", "num_frames": 81, "seed": 0},
+  {"session": {"prompt": "A car drives along a coastal road.", "image": "first_frame.jpg", "num_frames": 81, "seed": 0},
+   "steps": [{}, {}, {"prompt": "The car stops at a scenic overlook."}, {}, {}, {}]}
+]
+```
+
+A stream with a fixed `num_frames` uses the same noise as a request with the same seed,
+so it gives the same video up to small numerical differences.
+With `num_frames: null`, the stream continues until the session closes: the key/value
+caches then evict the oldest frames and keep the first frame. The released checkpoint
+was trained on 81-frame clips, and quality drops after about that length.
+
 ## Image-to-video with audio (Prism)
 
 Prism animates one reference image and generates a matching 48 kHz audio track.

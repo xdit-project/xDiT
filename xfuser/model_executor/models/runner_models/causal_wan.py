@@ -6,6 +6,7 @@ from diffusers import FlowMatchEulerDiscreteScheduler
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 
 from xfuser.model_executor.pipelines.pipeline_causal_wan import xFuserCausalWanPipeline
+from xfuser.model_executor.models.runner_models.causal_wan_interface import CausalWanTypedModel
 from xfuser.model_executor.models.runner_models.base_model import (
     ModelSettings,
     xFuserModel,
@@ -31,7 +32,7 @@ if TYPE_CHECKING:
 
 
 @register_model("CausalWan")
-class xFuserCausalWanModel(xFuserModel):
+class xFuserCausalWanModel(CausalWanTypedModel, xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 40
 

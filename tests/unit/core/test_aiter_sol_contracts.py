@@ -240,6 +240,20 @@ def test_the_backend_hands_exact_keys_and_rows_to_the_kernel(monkeypatch):
     assert seen["exact_tokens"] is keys and seen["exact_query_tokens"] is rows
 
 
+def test_a_call_that_needs_the_lse_gets_the_kernels(monkeypatch):
+    """A model whose attention sinks need the log-sum-exp has to get it, and nobody else pays for it."""
+    from xfuser.core.attention.backends.aiter_sol import kernel
+
+    query, lse = torch.zeros((1, 2, 256, 128), dtype=torch.bfloat16), torch.ones(1, 2, 256)
+
+    def sol(query, key, value, *, return_lse, **kwargs):
+        return (query, None, lse) if return_lse else (query, None)
+
+    monkeypatch.setattr(kernel, "sol_attn_bhsd", sol)
+    assert _run(AttentionBackendType.AITER_FP8_SOL, query, query, query, needs_lse=True)[1] is lse
+    assert _run(AttentionBackendType.AITER_FP8_SOL, query, query, query)[1] is None
+
+
 def test_the_backend_hands_the_tilt_rank_to_the_kernel(monkeypatch):
     """--solattn_tilt_rank reaches every Sol call through the run config."""
     from xfuser.config.config import RuntimeConfig

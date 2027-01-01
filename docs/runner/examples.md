@@ -16,6 +16,61 @@ xdit --model Wan2.2-T2V \
     --ulysses_degree 8
 ```
 
+## MAGI-2 text or image to video with audio
+
+MAGI-2 has 482B parameters. In BF16 it runs on eight accelerators with 288 GB of memory each. The last process also
+holds the text encoder and the decoders. For less memory or longer clips, add `--enable_model_cpu_offload`. The release
+gives about 240 GB for each accelerator with that placement.
+
+The model code in `xfuser/model_executor/models/customized/magi2_base/` and the weights are under the
+[MAGI Model Community License Agreement](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/customized/magi2_base/LICENSE),
+not under the license of xDiT.
+
+```bash
+xdit --model MAGI-2 --ulysses_degree 8 --use_torch_compile \
+    --height 720 --width 1280 --num_frames 250 \
+    --prompt "$(cat caption.txt)" --output_directory ./output
+```
+
+- `--input_images` gives the first frame. The runner crops it to the output aspect ratio.
+- `--ulysses_degree` must be the number of processes, and it must divide 8.
+- `--height` and `--width` select one of the sizes that the model generates. At 720p: 1280x720, 720x1280, 1120x832,
+  832x1120, 960x960, or 1472x640. At 540p: 896x512, 512x896, 832x624, 624x832, 720x720, or 1120x480.
+- `--frame_rate` is 25 (default) or 12.5. The clip has at least `--num_frames` frames.
+- `--enable_model_cpu_offload` keeps the text encoder in host memory while the transformer runs.
+- `--batch_size` is necessary only with `--dataset_path`. The model generates one clip at a time.
+- `--use_torch_compile` compiles some of the small operations between the attention, MoE, and matrix kernels.
+- `--use_parallel_vae` divides the decoding of the video over the processes. The frames are the same as without it.
+- `--ulysses_a2a sdma` moves the all-to-all data with the SDMA copy engines (ROCm only). The model uses one head group,
+  so it refuses `--ulysses_sdma_overlap_qkv` and a larger `--ulysses_sdma_head_groups`.
+- The model samples in 16 steps without guidance. It refuses `--negative_prompt`, `--guidance_scale`,
+  `--flow_shift`, and `--audio_prompt`. Describe the sound in `--prompt`.
+
+The model expects long, structured captions, such as the
+[samples of the release](https://github.com/SandAI-org/MAGI-2/tree/main/assets). The runner uses the prompt as it is.
+Reference images, videos, and audio are not supported.
+
+On AMD Instinct MI350X and MI355X, the default attention backend is `AITER_BF16`. The quantized backends
+`AITER_BF16FP8`, `AITER_MXFP8`, `AITER_F8F6`, `AITER_F6F6`, `AITER_F6F4`, and `AITER_MXFP4` are faster and less accurate.
+
+With BF16 in the first steps, the result is closer to a BF16 clip than with a quantized backend in every step. Give the
+backend of each of the 16 steps with `--hybrid_attn_schedule`, for example four steps in BF16 and twelve in MXFP4:
+
+```bash
+xdit --model MAGI-2 --ulysses_degree 8 --use_torch_compile --use_parallel_vae --ulysses_a2a sdma \
+    --use_hybrid_attn_schedule \
+    --hybrid_attn_schedule "$(printf 'aiter_bf16,%.0s' {1..4})$(printf 'aiter_mxfp4,%.0s' {1..11})aiter_mxfp4" \
+    --prompt "$(cat caption.txt)" --output_directory ./output
+```
+
+The Sol backends `AITER_BF16_SOL`, `AITER_MXFP8_SOL`, `AITER_MXFP6_SOL`, and `AITER_MXFP4_SOL` take less time than the
+dense ones. They compute only a part of the attention between video tokens exactly and approximate the rest (see
+[Attention](attention.md)). The attention to and from audio and text tokens stays exact. Use them after some dense steps:
+replace `aiter_mxfp4` in the command with `aiter_mxfp6_sol`. `--solattn_beta` (default 0.5) sets how much is exact: a lower
+value is more accurate and slower.
+
+Compare the video and the sound with a BF16 clip before you use a quantized or a Sol backend.
+
 ## MAGI-2 Preview text or image to video with audio
 
 Install xDiT in a Python 3.12

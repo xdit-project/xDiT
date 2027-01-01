@@ -85,7 +85,9 @@ On MiniMax-H3 the text and audio blocks are always computed exactly, and the
 video tokens are ordered along a space-filling curve over their frame grid. A KV
 block then holds a compact patch of the video instead of a few frame rows.
 Ideogram 4 and Ideogram 4.6 (head dimension 256) compute the prompt's KV blocks and
-its own query rows exactly, and route the image and reference tokens.
+its own query rows exactly, and route the image and reference tokens. MAGI-2 computes
+the audio and text exactly, as keys and as queries, and routes the video tokens. It
+orders them along a space-filling curve through the clip.
 
 - `--solattn_beta` sets the routing threshold (default `0.5`). A larger value
   computes fewer blocks exactly.
@@ -96,7 +98,8 @@ its own query rows exactly, and route the image and reference tokens.
   of the key-value covariance (default `0`, off). It also adds a second-order
   term to the block's score. Every Sol backend except `aiter_f6f8_sol` serves
   it on `gfx950`. `gfx942` refuses it at startup, since AITER's tilt takes
-  `float8_e4m3fn` K. Start with `2`.
+  `float8_e4m3fn` K. It needs as many key/value heads as query heads, so MAGI-2
+  refuses it. Start with `2`.
 - `--sparseattn_block_size` selects another tile that the recipe's row serves.
 - `--use_sparseattn_head_balance` balances the selected-block cost across
   Ulysses ranks.
@@ -127,13 +130,11 @@ route only the later steps. Ideogram 4.6 samples 12 steps:
 ```bash
 xdit --model Ideogram-4.6 --prompt "A travel poster that reads 'VISIT SALTWICK'" \
     --height 4096 --width 4096 --ulysses_degree 8 --use_torch_compile \
-    --use_hybrid_attn_schedule --num_hybrid_attn_high_precision_steps 6 \
+    --use_hybrid_attn_schedule \
     --hybrid_attn_schedule aiter_bf16,aiter_bf16,aiter_bf16,aiter_bf16,aiter_bf16,aiter_bf16,aiter_bf16_sol,aiter_bf16_sol,aiter_bf16_sol,aiter_bf16_sol,aiter_bf16_sol,aiter_bf16_sol
 ```
 
-The runner requires `--num_hybrid_attn_high_precision_steps` with an explicit
-schedule, but the schedule sets the backends. Ideogram 4 takes the same kind of
-schedule. Without CFG parallelism it runs two transformer forwards per step, so
+Ideogram 4 takes the same kind of schedule. Without CFG parallelism it runs two transformer forwards per step, so
 its list needs two entries per step.
 
 ### FlyDSL FP8 behavior
@@ -178,8 +179,7 @@ For an explicit sequence, use `--hybrid_attn_schedule` with one comma-separated
 backend name per transformer forward. Wan with sequential CFG uses two forwards
 per denoising step, so its list must be twice as long. CFG parallelism removes
 that multiplier. Set `--use_hybrid_attn_schedule` and omit the low/high pair.
-The current loader also requires a resolved endpoint count for explicit lists;
-set `--num_hybrid_attn_high_precision_steps 0` if the model has no default.
+An explicit list needs no `--num_hybrid_attn_high_precision_steps`.
 Neither schedule can also set `--attention_backend`.
 All selected kernels must support the model and parallel layout. An explicit
 cross-attention backend remains fixed; otherwise cross-attention follows the

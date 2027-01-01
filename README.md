@@ -62,6 +62,22 @@ The launcher infers the process count from the parallel degrees. See
 [launching](docs/runner/launching.md), [legacy pipeline examples](docs/runner/examples.md#dedicated-pipeline-examples),
 and the [CLI reference](docs/runner/cli.md) for other workflows and options.
 
+<h2 id="model-licenses">Model licenses</h2>
+
+> [!IMPORTANT]
+> **MAGI-2 restricts commercial use.** Its weights and the code in
+> `xfuser/model_executor/models/customized/magi2_base/` are under the
+> [MAGI Model Community License Agreement](https://github.com/xdit-project/xDiT/blob/main/xfuser/model_executor/models/customized/magi2_base/LICENSE),
+> not under the license of xDiT. Its terms apply to everyone who uses, copies, or redistributes them:
+>
+> - Commercial use needs a separate written license from Sand AI. This includes internal research and
+>   evaluation by a for-profit organization.
+> - You must not use the materials or their outputs to train or improve other AI models without
+>   written authorization.
+> - The agreement includes an acceptable use policy.
+
+Other models can have their own terms. Read the license of a checkpoint before you use it.
+
 <h2 id="secrets">Choose capabilities</h2>
 
 <a id="parallel"></a><a id="meet-xdit-parallel"></a><a id="USP"></a><a id="hybrid_parallel"></a><a id="PipeFusion"></a><a id="cfg_parallel"></a><a id="parallel_vae"></a>

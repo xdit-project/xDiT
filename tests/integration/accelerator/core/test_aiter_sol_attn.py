@@ -208,6 +208,36 @@ def test_sol_attn_drops_a_query_pad_and_returns_zero_rows_for_it(recipe):
     assert not out[:, :, real:].any(), "pad rows come back as zeros"
 
 
+@pytest.mark.parametrize("packed", [False, True], ids=["raw", "packed"])
+@pytest.mark.parametrize("recipe", ALL_RECIPES)
+def test_sol_attn_returns_the_log_sum_exp(recipe, packed):
+    """It is the dense row's, with every block exact and, because the pooled blocks stand for their keys, with routing.
+    `packed` takes the route of a call with exact tokens."""
+    _require_sol_recipe(recipe)
+    from xfuser.core.attention.sparsity.sol import sol_attn_bhsd
+
+    real = 2048
+    query, key, value = _operands(seqlen=real + 256)
+    key, value = key[:, :, :real], value[:, :, :real]
+    options = dict(recipe=recipe, query_seqlen=real, return_lse=True)
+    if packed:
+        options["exact_tokens"] = torch.zeros(real, dtype=torch.bool, device="cuda")
+    with torch.no_grad():
+        dense = registry.get(AttentionBackendType[DENSE_SIBLING[recipe]])
+        dense.resolved()
+        expected, limit = dense.run(query[:, :, :real], key, value, AttnCall(needs_lse=True))[1], 0.05
+        if expected is None:  # AITER_FP8 gives none: FP32's, which the format's rounding is further from
+            logits = torch.einsum("bhqd,bhkd->bhqk", query[:, :, :real].float(), key.float()) * query.shape[-1] ** -0.5
+            expected, limit = logits.logsumexp(-1), 0.3
+        for beta in (-10.0, 0.5):
+            out, _, lse = sol_attn_bhsd(query, key, value, beta=beta, **options)
+            plain = sol_attn_bhsd(query, key, value, beta=beta, **{**options, "return_lse": False})
+            assert len(plain) == 2 and torch.equal(plain[0], out)
+            assert lse.shape == query.shape[:3] and lse.dtype == torch.float32
+            assert (lse[:, :, :real] - expected).abs().mean().item() < limit, f"beta {beta}"
+            assert not lse[:, :, real:].any()
+
+
 def test_exact_tokens_force_their_blocks_for_every_query_tile():
     """A flagged key's block is computed exactly for every query, on top of what routing picks."""
     _require_sol_recipe("fp8")

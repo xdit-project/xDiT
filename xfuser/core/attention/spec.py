@@ -189,7 +189,7 @@ class AttnCall:
 
     attention_kwargs: dict = field(default_factory=dict)
 
-    # Distributed softmax merges need LSE even when no Ring group is active.
+    # Distributed softmax merges need LSE even when no Ring group is active, and so do attention sinks (MAGI-2).
     needs_lse: bool = False
 
 

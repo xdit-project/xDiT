@@ -139,12 +139,13 @@ def sol(query, key, value, call: AttnCall, *, recipe: str):
     Builds no block mask: the routing selects the blocks itself. A declared trailing key pad, which
     `accepts` has checked, is dropped by length, and so is a query pad the caller declares as
     `valid_q_len`. EXACT_KV_TOKENS_KEY names keys whose blocks are always computed exactly, and
-    EXACT_Q_TOKENS_KEY query rows whose tiles compute every block exactly.
+    EXACT_Q_TOKENS_KEY query rows whose tiles compute every block exactly. The log-sum-exp comes with the
+    output only for a call that needs it.
     """
     kwargs = call.attention_kwargs
     valid_q_len = kwargs.get("valid_q_len") if call.varlen is not None else None
     cost_sink = kwargs.get(COST_SINK_KEY)
-    output, head_cost = sol_attn_bhsd(
+    output, head_cost, *lse = sol_attn_bhsd(
         query,
         key,
         value,
@@ -159,10 +160,11 @@ def sol(query, key, value, call: AttnCall, *, recipe: str):
         exact_tokens=kwargs.get(EXACT_KV_TOKENS_KEY),
         exact_query_tokens=kwargs.get(EXACT_Q_TOKENS_KEY),
         tilt_rank=_tilt_rank(),
+        return_lse=call.needs_lse,
     )
     if cost_sink is not None:
         cost_sink.copy_(head_cost)
-    return output, None
+    return output, lse[0] if lse else None
 
 
 def sol_attention_a2a_packed(q, k, v, q_descale, k_descale, v_descale, call: AttnCall, *, recipe: str):

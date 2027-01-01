@@ -1011,9 +1011,11 @@ def sol_attn_bhsd(
     exact_query_tokens=None,
     tilt_rank=0,
     *,
+    return_lse=False,
     _jensen_only=False,
 ):
-    """Sol-Attn over BHSD tensors, returning (BHSD bf16 output, per-head cost or None).
+    """Sol-Attn over BHSD tensors, returning (BHSD bf16 output, per-head cost or None), and with
+    return_lse also the log-sum-exp.
 
     query/key/value are (batch, nheads, seqlen, head_dim) bf16 tensors. They are permuted into the
     BSHD layout the kernel takes and handed to aiter's mha_v4 Sol-Attn row for `recipe`, which owns
@@ -1044,6 +1046,10 @@ def sol_attn_bhsd(
 
     block_tile is the (q_tile, kv_tile) to route and dispatch at, from --sparseattn_block_size.
     None takes the recipe's default.
+
+    return_lse asks for the log-sum-exp of each row's one softmax over the exact blocks and the pooled
+    ones, float32 (batch, nheads_q, seqlen_q), 0 for the rows query_seqlen drops. Where K/V are padded to
+    a whole tile (_pad_kv_to_tile), it counts the pad's zero keys.
 
     tilt_rank, from --solattn_tilt_rank, adds the leading Cov(v, k) q terms of each pooled block to
     its mean value, on top of the capped Jensen term on its logit, and takes the packed API.
@@ -1093,9 +1099,20 @@ def sol_attn_bhsd(
     if raw and recipe.routes_through_raw:
         qk, v_fmt = _format(recipe.qk_format), _format(recipe.v_format)
         out = _AITER.sol(
-            query, key, value, qk, qk, v_fmt, beta=beta, softmax_scale=softmax_scale, block_tile=block_tile
+            query,
+            key,
+            value,
+            qk,
+            qk,
+            v_fmt,
+            beta=beta,
+            softmax_scale=softmax_scale,
+            block_tile=block_tile,
+            return_lse=return_lse,
         )
-        return _restore_pad_rows(out, query_pad).permute(0, 2, 1, 3), None
+        out, lse = out if return_lse else (out, None)
+        result = _restore_pad_rows(out, query_pad).permute(0, 2, 1, 3), None
+        return (*result, torch.nn.functional.pad(lse, (0, query_pad))) if return_lse else result
 
     q, k, v = _quantize(recipe, query, key, value, softmax_scale)
     out, routing = _sol_attn_quantized(
@@ -1110,8 +1127,11 @@ def sol_attn_bhsd(
         force_blocks=force_blocks,
         tilt_rank=tilt_rank,
         second_order=second_order,
+        return_lse=return_lse,
     )
-    return _restore_pad_rows(out, query_pad).permute(0, 2, 1, 3), _head_cost_from_routing(routing)
+    out, lse = out if return_lse else (out, None)
+    result = _restore_pad_rows(out, query_pad).permute(0, 2, 1, 3), _head_cost_from_routing(routing)
+    return (*result, torch.nn.functional.pad(lse, (0, query_pad))) if return_lse else result
 
 
 def _sol_attn_quantized(
@@ -1127,9 +1147,10 @@ def _sol_attn_quantized(
     force_blocks=None,
     tilt_rank=0,
     second_order=False,
+    return_lse=False,
 ):
     """Route, pool and run `recipe`'s packed row over the (tensor, descale, source) triples
-    _quantize returns. Returns the BSHD output and the routing."""
+    _quantize returns. Returns the BSHD output, with return_lse as (output, log-sum-exp), and the routing."""
     if routing is None:
         routing = sol_attn_routing_for(
             q, k, v, beta, recipe, block_tile=block_tile, force_block_mask=force_blocks, k_variance=second_order
@@ -1172,6 +1193,7 @@ def _sol_attn_quantized(
         **pooled,
         block_tile=block_tile,
         v_pack=getattr(_AITER.pack, recipe.v_pack),
+        return_lse=return_lse,
     )
     return out, routing
 

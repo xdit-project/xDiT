@@ -209,6 +209,7 @@ def test_only_the_transformer_of_a_staged_spd_run_compiles_without_cuda_graphs(m
         spd_scales=scales,
         spd_tolerance=0.01,
         spd_full_steps=5,
+        spd_window=0.0,
     )
     model.config.ulysses_a2a, model.config.ulysses_sdma_kernel_issue, model.config.ulysses_degree = "default", "auto", 1
     model.pipe.text_encoder = torch.nn.Linear(4, 4)

@@ -321,3 +321,40 @@ def test_shifted_custom_timesteps_are_refused_and_restore_modular_blocks():
     assert all(a is b for a, b in zip(leaves(pipe), blocks))
     assert "_xdit_spd_request" not in pipe.__dict__
     assert not pipe.transformer._forward_pre_hooks
+
+
+def test_window_steps_alternate_the_axes_of_a_non_square_image(monkeypatch):
+    """The native transformer applies no window, and its image tokens commute: the transposed steps
+    must leave the result as it is."""
+    from xfuser.core.attention.spec import ATTENTION_WINDOW_KEY
+    from xfuser.core.spectral_progressive_diffusion import hooks
+
+    monkeypatch.setattr(hooks, "_DENSE_TOKENS", 0)
+    planner = flux3.xFuserFlux3KleinBaseModel.spd_planner
+    settings = dict(scales=(0.5, 1.0), full_steps=2)
+    pipe, plain_calls = make("text")
+    expected = run(pipe, "text", spd_planner=planner, spd_settings=StageSettings(**settings))
+    pipe, calls = make("text")
+
+    out = run(pipe, "text", spd_planner=planner, spd_settings=StageSettings(**settings, window=0.5))
+
+    torch.testing.assert_close(out, expected, rtol=0, atol=1e-4)
+    windowed = 0
+    for j, (call, plain) in enumerate(zip(calls, plain_calls, strict=True)):
+        window = (call.get("attention_kwargs") or {}).get(ATTENTION_WINDOW_KEY)
+        ids = plain["img_ids"]
+        if window is not None:
+            windowed += 1
+            h, w = (int(ids[:, axis].unique().numel()) for axis in (1, 2))
+            assert 0 < int(window.half) * 2 < h * w and window.text == 0
+            if j // 2 % 2:
+                ids = ids.view(h, w, -1).transpose(0, 1).flatten(0, 1)
+        assert torch.equal(call["img_ids"], ids)
+    assert windowed >= 4
+
+
+def test_window_refuses_reference_images():
+    pipe, _ = make("reference")
+    planner = flux3.xFuserFlux3KleinBaseModel.spd_planner
+    with pytest.raises(ValueError, match="reference images"):
+        run(pipe, "reference", spd_planner=planner, spd_settings=StageSettings((0.5, 1.0), window=1.0))

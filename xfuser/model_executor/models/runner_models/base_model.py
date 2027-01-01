@@ -1044,7 +1044,7 @@ class xFuserModel(abc.ABC):
         """The reduced stages that ``config`` asks for, or None without SPD and with ``--spd_scales 1``."""
         if not getattr(config, "use_spd", False):
             return None
-        settings = StageSettings(config.spd_scales, config.spd_tolerance, config.spd_full_steps)
+        settings = StageSettings(config.spd_scales, config.spd_tolerance, config.spd_full_steps, config.spd_window)
         return settings if settings.reduced else None
 
     def _validate_config(self, config: xFuserArgs) -> None:

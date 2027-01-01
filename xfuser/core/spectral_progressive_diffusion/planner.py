@@ -23,6 +23,8 @@ class StageSettings:
     scales: tuple[float, ...] = (0.75, 1.0)
     tolerance: float = 0.01
     full_steps: int = 0
+    # Scale of the attention window; 0 for the backend's own attention.
+    window: float = 0.0
 
     @property
     def reduced(self) -> bool:
@@ -66,6 +68,20 @@ class PowerLaw:
     def power(self, frequency: float) -> float:
         return self.amplitude * frequency**-self.beta
 
+    def window(self, sigma: float, side: int, uncertainty: float, *, full_cells: int) -> float:
+        """Tokens per axis to attend to at flow time ``sigma``, on ``side`` tokens across ``full_cells`` full-grid cells.
+
+        It is the wavelength of the highest resolved frequency: one whose posterior variance is below
+        the share ``uncertainty`` of its power.
+        """
+        if sigma >= 1:
+            return float(side)
+        noise = (sigma / (1 - sigma)) ** 2
+        if noise == 0:
+            return 0.0
+        resolved = (self.amplitude * uncertainty / (noise * (1 - uncertainty))) ** (1 / self.beta)
+        return min(float(side), side / (full_cells * resolved))
+
 
 def respace(sigma: float, steps: int, shift: float) -> list[float]:
     """``steps`` flow times from ``sigma`` on, evenly spaced to zero before the timestep shift."""
@@ -86,7 +102,13 @@ class PowerLawPlanner(StagePlanner):
     """
 
     spectrum: PowerLaw
+    # PowerLaw.window's threshold; the paper's for FLUX.3.
+    uncertainty: float = 0.3
     solvers = ("flow_euler",)
+
+    def __post_init__(self):
+        if not 0 < self.uncertainty < 1:
+            raise ValueError(f"uncertainty must be in (0, 1), got {self.uncertainty}")
 
     def check(self, settings: StageSettings, steps: Optional[int] = None) -> None:
         if settings.full_steps < 0:
@@ -146,7 +168,7 @@ class ScheduledPlanner(StagePlanner):
 
     step: Callable[[object], int]
     solvers = ("flow_euler", "flow_unipc")
-    ignored_settings = ("tolerance", "full_steps")
+    ignored_settings = ("tolerance", "full_steps", "window")
 
     def check(self, settings: StageSettings, steps: Optional[int] = None) -> None:
         if len(settings.scales) != 2:

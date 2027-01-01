@@ -37,3 +37,9 @@ def test_spd_rejects_negative_full_size_steps():
 def test_spd_rejects_invalid_stage_scales(scales):
     with pytest.raises(ValueError, match="spd_scales"):
         xFuserArgs(use_spd=True, spd_scales=scales)
+
+
+@pytest.mark.parametrize("window", [-1, float("inf"), float("nan")])
+def test_spd_rejects_an_invalid_window_scale(window):
+    with pytest.raises(ValueError, match="spd_window"):
+        xFuserArgs(model="unused", spd_window=window)

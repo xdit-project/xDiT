@@ -29,10 +29,11 @@ from xfuser.core.attention.sparsity.sparge import (
     cost_sink_from,
     restore_sparge_output,
 )
-from xfuser.core.attention.spec import AttnCall
+from xfuser.core.attention.spec import ATTENTION_WINDOW_KEY, AttnCall
 from xfuser.core.distributed.runtime_state import get_runtime_state, runtime_state_is_initialized
 
 from .spec import FORMATS, SERVED_HEAD_DIMS, Fmt, MhaV4Format, Scale
+from .window import mha_v4_window
 
 FORMAT = {f: getattr(AttentionFormat, f.name) for f in Fmt if f is not Fmt.NATIVE_FP8}
 FORMAT[Fmt.NATIVE_FP8] = native_fp8_format()
@@ -398,6 +399,11 @@ def _shorten_keys(key, value, call: AttnCall, fmt: MhaV4Format):
 
 
 def mha_v4_dense(query, key, value, call: AttnCall, *, fmt: MhaV4Format):
+    window = call.attention_kwargs.get(ATTENTION_WINDOW_KEY)
+    if window is not None:
+        q, k, v = to_bshd(query, key, value, contiguous=True)
+        return from_bshd(mha_v4_window(q, k, v, [], window.half, window.text, fmt.name)), None
+
     # K/V stay views until they are shortened, so the pad is dropped in the
     # same copy that makes them contiguous rather than in one after it. Both
     # routes out of _shorten_keys are contiguous already: a slice and a gather

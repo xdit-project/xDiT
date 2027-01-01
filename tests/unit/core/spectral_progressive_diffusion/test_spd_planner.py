@@ -132,3 +132,21 @@ def test_scheduled_planner_expands_once_on_the_native_schedule():
             ScheduledPlanner(lambda pipe: step).plan(pipe, stages, settings)
     with pytest.raises(ValueError, match="one reduced stage"):
         ScheduledPlanner(lambda pipe: 3).check(StageSettings((0.5, 0.75, 1.0)))
+
+
+def test_window_is_the_wavelength_of_the_highest_resolved_frequency():
+    law, uncertainty = FLUX3, 0.3
+    widths = [law.window(sigma, 256, uncertainty, full_cells=512) for sigma in (0.93, 0.9, 0.5, 0.1)]
+    assert widths == sorted(widths, reverse=True) and widths[-1] < widths[0]
+    for sigma, width in zip((0.93, 0.9, 0.5, 0.1), widths):
+        power, noise = law.power(256 / (512 * width)), (sigma / (1 - sigma)) ** 2
+        assert noise / (power + noise) == pytest.approx(uncertainty)
+    assert law.window(1.0, 256, uncertainty, full_cells=512) == 256
+    assert law.window(0.0, 256, uncertainty, full_cells=512) == 0
+    assert law.window(0.9999, 256, uncertainty, full_cells=512) == 256
+
+
+@pytest.mark.parametrize("uncertainty", [0, 1, -0.1, float("nan")])
+def test_power_law_planner_rejects_an_uncertainty_outside_its_range(uncertainty):
+    with pytest.raises(ValueError, match="uncertainty"):
+        PowerLawPlanner(FLUX3, uncertainty)

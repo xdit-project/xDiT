@@ -887,6 +887,54 @@ def test_usp_on_sdma_carries_fp8_communication(accelerator_ranks, kernel_issue):
     accelerator_ranks(_usp_fp8_worker, world_size=4, timeout=600, args=(kernel_issue,))
 
 
+def _window_worker(rank, world_size, init_method, backend):
+    import torch
+    import torch.distributed as dist
+
+    from xfuser.core.attention.spec import ATTENTION_WINDOW_KEY, AttentionWindow
+    from xfuser.core.distributed import get_runtime_state
+    from xfuser.model_executor.layers import usp_sdma
+
+    with _ranks(rank, world_size, init_method) as device:
+        get_runtime_state().set_attention_backend(backend)
+        generator = torch.Generator(device=device).manual_seed(rank)
+        q, k, v = (_bhsd(generator, device, 1, 1536, 2 * world_size, head_dim=128) for _ in range(3))
+        cases = {
+            "plain": {},
+            "trailing pad": {"valid_kv_len": world_size * 1536 - 7},
+        }
+        for name, extra in cases.items():
+            dense = _usp(q, k, v, "default", 1, **({"attention_kwargs": dict(extra)} if extra else {}))
+            for half in (256, 1024):
+                kwargs = {"attention_kwargs": {**extra, ATTENTION_WINDOW_KEY: AttentionWindow(torch.tensor(half), 80)}}
+                default = _usp(q, k, v, "default", 1, **kwargs)
+                packed = _usp(q, k, v, "packed", 2, **kwargs)
+                actual = _usp(q, k, v, "sdma", 2, **kwargs)
+                actual_g1 = _usp(q, k, v, "sdma", 1, **kwargs)
+                assert not usp_sdma._warned, f"{name}: the call left the path: {usp_sdma._warned}"
+                torch.testing.assert_close(actual, packed, rtol=0, atol=0)
+                torch.testing.assert_close(actual_g1, default, rtol=0, atol=0)
+                if backend == "AITER_BF16":
+                    torch.testing.assert_close(actual, default, rtol=0, atol=0)
+                else:
+                    # Raw FP8 quantizes per head group; 2 groups vs 1 differs only by FP8 scale rounding.
+                    assert (actual.float() - default.float()).norm() < 0.12 * default.float().norm()
+                assert (actual.float() - dense.float()).norm() > 0.1 * dense.float().norm()
+        dist.barrier()
+
+
+@pytest.mark.parametrize("backend", ["AITER_BF16", "AITER_FP8"])
+def test_usp_on_sdma_carries_an_attention_window(accelerator_ranks, backend):
+    from xfuser.core.attention import registry
+    from xfuser.core.attention.spec import AttentionBackendType
+
+    spec = registry.get(AttentionBackendType[backend])
+    reason = spec.unavailable() or spec.windowed.unmet()
+    if reason:
+        pytest.skip(reason)
+    accelerator_ranks(_window_worker, world_size=4, timeout=600, args=(backend,))
+
+
 def _flydsl_installed():
     import importlib.util
 

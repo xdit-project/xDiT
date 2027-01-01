@@ -1,3 +1,4 @@
+import functools
 import inspect
 from types import SimpleNamespace
 
@@ -355,3 +356,64 @@ def test_the_blocks_take_the_fp8_input_kernel_after_cpu_offload_is_set_up(build_
     model._enable_options()
 
     assert steps == ["offload", "transformer"]
+
+
+def test_the_window_needs_a_backend_that_serves_it(build_flux3, monkeypatch):
+    from dataclasses import replace
+
+    from xfuser.core.attention import registry
+    from xfuser.core.attention.requirements import ALWAYS, NEVER
+    from xfuser.model_executor.models.runner_models import flux3
+
+    get = registry.get
+    served = {"AITER_BF16", "AITER_FP8"}
+
+    def on_this_gpu(backend):
+        return replace(get(backend), windowed=ALWAYS if backend.name in served else NEVER)
+
+    monkeypatch.setattr(registry, "get", on_this_gpu)
+    monkeypatch.setattr(flux3, "prefer_mha_v4", lambda *args, **kwargs: None)
+    base = functools.partial(build_flux3, "FLUX.3-image-klein-base", use_spd=True, spd_window=1.0)
+    for backend in ("AITER_BF16", "aiter_bf16", "aiter_fp8"):
+        base(attention_backend=backend)
+    with pytest.raises(ValueError, match="cannot use AITER_MXFP4"):
+        base(attention_backend="aiter_mxfp4")
+    with pytest.raises(ValueError, match="needs --attention_backend"):
+        base()
+    base(attention_backend="aiter_mxfp4", spd_scales=(1.0,))
+
+    # Automatic backend selection on a supported GPU resolves to AITER_BF16 and passes validation.
+    def auto_bf16(settings, *_args, **_kwargs):
+        settings.default_attention_backend = "AITER_BF16"
+
+    monkeypatch.setattr(flux3, "prefer_mha_v4", auto_bf16)
+    base()
+
+
+def test_attention_window_stays_on_cpu_across_fsdp1_kwargs():
+    """FSDP1 moves tensors inside tuple/NamedTuple forward kwargs; AttentionWindow must keep half on CPU."""
+    import torch
+    from torch.distributed.fsdp._runtime_utils import _to_kwargs
+
+    from xfuser.core.attention.spec import ATTENTION_WINDOW_KEY, AttentionWindow
+
+    window = AttentionWindow(torch.tensor(256), text=80)
+    _, (moved_kwargs,) = _to_kwargs(
+        (), {"attention_kwargs": {ATTENTION_WINDOW_KEY: window}}, torch.device("meta"), False
+    )
+    moved = moved_kwargs["attention_kwargs"][ATTENTION_WINDOW_KEY]
+    assert moved.half.device.type == "cpu"
+    assert int(moved.half) == 256 and moved.text == 80
+
+
+def test_the_window_refuses_step_caching(build_flux3):
+    with pytest.raises(ValueError, match="spd_window does not support --cache_method"):
+        build_flux3(
+            "FLUX.3-image-klein-base",
+            use_spd=True,
+            spd_window=1.0,
+            attention_backend="aiter_bf16",
+            cache_method="dbcache",
+            use_cfg_parallel=True,
+            ulysses_degree=4,
+        )

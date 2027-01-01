@@ -50,6 +50,49 @@ def test_fp8_per_token_linear_matches_bf16_linear(per_token_fp8):
     torch._dynamo.reset()
 
 
+@torch.no_grad()
+def test_compiled_projections_of_one_input_share_its_conversion(per_token_fp8, monkeypatch):
+    """Inductor's graph under the pass converts the input of Q, K and V once, and gives the bits of the three
+    linears that convert it themselves."""
+    from xfuser.compile import shared_fp8_inputs
+    from xfuser.model_executor.layers import fp8_per_token_linear
+
+    generator = torch.Generator(device="cuda").manual_seed(3)
+    linears = torch.nn.ModuleList()
+    for _ in range(3):
+        layer = xFuserFP8PerTokenLinear(512, 256, bias=False, device="meta", dtype=torch.bfloat16)
+        layer.load_and_quantize_weights(
+            torch.randn(256, 512, device="cuda", dtype=torch.bfloat16, generator=generator), device="cuda"
+        )
+        linears.append(layer)
+    converted, quantize = [], fp8_per_token_linear._quantize_rows()
+
+    def counted(x, quant_dtype):
+        converted.append(x.shape)
+        return quantize(x, quant_dtype=quant_dtype)
+
+    monkeypatch.setattr(fp8_per_token_linear, "_quantize_rows", lambda: counted)
+
+    def project(x):
+        y = torch.nn.functional.layer_norm(x, (512,))
+        return [linear(y) for linear in linears]
+
+    x = torch.randn(1, 1027, 512, device="cuda", dtype=torch.bfloat16, generator=generator)
+    x[:, -1] = 0
+    torch._dynamo.reset()
+    expected = torch.compile(project, fullgraph=True)(x)
+    assert len(converted) == 3
+
+    torch._dynamo.reset()
+    with torch._inductor.config.patch(post_grad_custom_pre_pass=None):
+        shared_fp8_inputs.install()
+        converted.clear()
+        actual = torch.compile(project, fullgraph=True)(x)
+    torch._dynamo.reset()
+    assert converted == [(1027, 512)]
+    assert all(torch.equal(a, e) for a, e in zip(actual, expected))
+
+
 @pytest.mark.parametrize("offload_to_cpu", [False, True])
 @torch.no_grad()
 def test_per_token_conversion_replaces_the_linears_its_gemm_takes(per_token_fp8, offload_to_cpu):

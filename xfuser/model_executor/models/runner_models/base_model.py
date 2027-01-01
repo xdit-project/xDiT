@@ -37,6 +37,7 @@ from xfuser.core.utils.runner_utils import (
 )
 from xfuser.model_executor.models.runner_models.image_postprocess import enable_fast_pil_postprocess
 from xfuser.model_executor.layers import usp_sdma
+from xfuser.model_executor.layers.fp8_per_token_linear import xFuserFP8PerTokenLinear
 from xfuser.model_executor.layers.transposed_linear import prefers_untransposed_weights, transpose_plain_linears
 from xfuser.model_executor.pipelines.base_pipeline import xFuserPipelineBaseWrapper
 from xfuser.model_executor.models.runner_models.vae_manager import (
@@ -1590,6 +1591,11 @@ class xFuserModel(abc.ABC):
                 self._reset_pipefusion_compile_state(stages)
 
         self._disable_reduction_autotuning()
+        modules = [m for c in components.values() if isinstance(c, torch.nn.Module) for m in c.modules()]
+        if any(type(m) is xFuserFP8PerTokenLinear for m in modules):
+            from xfuser.compile import shared_fp8_inputs
+
+            shared_fp8_inputs.install()
         for name, module in components.items():
             kwargs = compile_kwargs
             if (spd_stages or usp_sdma.uses_sdma()) and name in self.settings.transformer_attr_names:

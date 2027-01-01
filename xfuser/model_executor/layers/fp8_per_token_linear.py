@@ -52,6 +52,21 @@ def quantize_weight(weight: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     return weight_fp8.contiguous(), scale.reshape(1, -1).to(torch.float32).contiguous()
 
 
+@torch.library.custom_op("xfuser::fp8_per_token_quantize", mutates_args=())
+def _fp8_per_token_quantize(x: torch.Tensor, dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor]:
+    """x [M, K] bf16 -> its FP8 codes [M, K] and float32 row scales [M, 1], as fp8_per_token_gemm computes them."""
+    if x.shape[0] == 0:
+        return x.new_empty(x.shape, dtype=dtype), x.new_empty((0, 1), dtype=torch.float32)
+    # Inductor is free to lay out the input of a call that a graph pass inserted.
+    codes, scale = _quantize_rows()(x.contiguous(), quant_dtype=dtype)
+    return codes, scale
+
+
+@_fp8_per_token_quantize.register_fake
+def _(x: torch.Tensor, dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor]:
+    return x.new_empty(x.shape, dtype=dtype), x.new_empty((x.shape[0], 1), dtype=torch.float32)
+
+
 @torch.library.custom_op("xfuser::fp8_per_token_gemm", mutates_args=())
 def _fp8_per_token_gemm(
     x: torch.Tensor, weight: torch.Tensor, weight_scale: torch.Tensor, x_scale: Optional[torch.Tensor] = None

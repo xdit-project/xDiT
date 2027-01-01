@@ -108,6 +108,13 @@ def _can_use_bf16_aiter(device: torch.device, head_dim: int) -> bool:
         return False
 
 
+def packed_kv_supported(fmt: CacheFormat, device: torch.device, head_dim: int) -> bool:
+    """True if a ``PackedKVCache`` of this format attends with AITER rather than the PyTorch fallback."""
+    if fmt == "bf16":
+        return _can_use_bf16_aiter(device, head_dim)
+    return _can_use_packed_aiter(fmt, device, head_dim)
+
+
 def _aiter_supports_native_dense_kv_splits(mha_v4, fmt: CacheFormat, head_dim: int) -> bool:
     """True if AITER has a native in-kernel dense kv_splits row (kv_range=1) supporting seqlens_k."""
     if not _fwd_launch_supports_kv_splits(mha_v4):
@@ -900,3 +907,16 @@ class PackedKVCache:
         self._prefix_snapshot = None
         self._raw_first_view_k.clear()
         self._raw_first_view_v.clear()
+
+
+class PackedLayerKVCache:
+    """One layer of a ``PackedKVCache``, to hand to a transformer block that knows nothing of its index."""
+
+    def __init__(self, cache: PackedKVCache, layer_idx: int) -> None:
+        self.cache = cache
+        self.layer_idx = layer_idx
+
+    # Outside the graph: a traced layer index would recompile the block per layer.
+    @torch.compiler.disable
+    def attend(self, query: torch.Tensor, key: torch.Tensor, value: torch.Tensor) -> torch.Tensor:
+        return self.cache.attend(self.layer_idx, query, key, value, query.shape[-1] ** -0.5)

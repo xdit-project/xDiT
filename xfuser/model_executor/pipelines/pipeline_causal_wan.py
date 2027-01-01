@@ -9,6 +9,7 @@ from diffusers.utils.torch_utils import randn_tensor
 from diffusers.utils import is_torch_xla_available, logging
 import torch
 
+from xfuser.core.cache_manager import CacheFormat, PackedKVCache, PackedLayerKVCache
 from xfuser.core.distributed import get_ulysses_parallel_world_size
 
 
@@ -324,6 +325,7 @@ class xFuserCausalWanPipeline(WanImageToVideoPipeline):
         max_attention_size: int = 32760,
         dmd_denoising_steps: Optional[List[int]] = None,
         flow_shift: Optional[float] = None,
+        packed_kv_format: Optional[CacheFormat] = None,
     ):
         if isinstance(callback_on_step_end, (PipelineCallback, MultiPipelineCallbacks)):
             callback_on_step_end_tensor_inputs = callback_on_step_end.tensor_inputs
@@ -421,25 +423,41 @@ class xFuserCausalWanPipeline(WanImageToVideoPipeline):
         head_dim = self.transformer.config.attention_head_dim
 
         kv_cache_size = frame_seq_length * sliding_window_num_frames
-
-        kv_cache = self._initialize_kv_cache(
-            batch_size=batch_size,
-            num_blocks=num_transformer_blocks,
-            num_heads=num_heads,
-            head_dim=head_dim,
-            kv_cache_size=kv_cache_size,
-            dtype=transformer_dtype,
-            device=device,
-        )
-        kv_cache_2 = self._initialize_kv_cache(
-            batch_size=batch_size,
-            num_blocks=num_transformer_blocks,
-            num_heads=num_heads,
-            head_dim=head_dim,
-            kv_cache_size=kv_cache_size,
-            dtype=transformer_dtype,
-            device=device,
-        )
+        # The self-attention window: what the cache holds, capped by max_attention_size.
+        packed_capacity = min(kv_cache_size, max_attention_size)
+        use_packed = packed_kv_format is not None and batch_size == 1 and local_attn_size == -1
+        if packed_kv_format == "mxfp6" and frame_seq_length * num_latent_frames > packed_capacity:
+            use_packed = False  # MXFP6 tiles cannot slide the window.
+        packed_caches = []
+        if use_packed:
+            packed_caches = [
+                PackedKVCache(
+                    num_transformer_blocks,
+                    num_heads // get_ulysses_parallel_world_size(),
+                    head_dim,
+                    packed_capacity,
+                    packed_kv_format,
+                    device=device,
+                    dtype=transformer_dtype,
+                )
+                for _ in range(2)
+            ]
+            kv_cache, kv_cache_2 = (
+                [PackedLayerKVCache(cache, i) for i in range(num_transformer_blocks)] for cache in packed_caches
+            )
+        else:
+            kv_cache, kv_cache_2 = (
+                self._initialize_kv_cache(
+                    batch_size=batch_size,
+                    num_blocks=num_transformer_blocks,
+                    num_heads=num_heads,
+                    head_dim=head_dim,
+                    kv_cache_size=kv_cache_size,
+                    dtype=transformer_dtype,
+                    device=device,
+                )
+                for _ in range(2)
+            )
         crossattn_cache = self._initialize_crossattn_cache(
             batch_size=batch_size,
             max_text_len=max_sequence_length,
@@ -519,6 +537,9 @@ class xFuserCausalWanPipeline(WanImageToVideoPipeline):
                     return_dict=False,
                 )
 
+            for cache in packed_caches:
+                cache.commit(frame_seq_length)
+
             # Write first frame into latents and advance past it
             latents[:, :, :1] = first_frame_latent
             start_idx = 1
@@ -528,6 +549,8 @@ class xFuserCausalWanPipeline(WanImageToVideoPipeline):
         with self.progress_bar(total=total_steps) as progress_bar:
             for block_idx, block_size in enumerate(block_sizes):
                 end_idx = start_idx + block_size
+                for cache in packed_caches:
+                    cache.evict(max(0, cache.length + block_size * frame_seq_length - packed_capacity))
 
                 # Extract block latent slice
                 block_latents = latents[:, :, start_idx:end_idx].clone()
@@ -709,6 +732,9 @@ class xFuserCausalWanPipeline(WanImageToVideoPipeline):
                         attention_kwargs=attention_args,
                         return_dict=False,
                     )
+
+                for cache in packed_caches:
+                    cache.commit(block_size * frame_seq_length)
 
                 start_idx += block_size
 

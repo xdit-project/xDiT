@@ -10,6 +10,7 @@ from diffusers.models.transformers.transformer_wan import (
 from diffusers.models.modeling_outputs import Transformer2DModelOutput
 
 from xfuser.model_executor.layers.usp import _combined_qkv_all_to_all, _ft_c_output_all_to_all, attention
+from xfuser.core.cache_manager import PackedLayerKVCache
 from xfuser.core.distributed import (
     get_runtime_state,
     get_sp_group,
@@ -143,16 +144,19 @@ class xFuserCausalWanAttnProcessor(WanAttnProcessor):
                 for x in _combined_qkv_all_to_all(query.transpose(1, 2), key.transpose(1, 2), value.transpose(1, 2))
             )
 
-        hidden_states = self._cached_self_attention(
-            query,
-            key,
-            value,
-            kv_cache,
-            current_start,
-            local_attn_size,
-            sink_size,
-            max_attention_size,
-        )
+        if isinstance(kv_cache, PackedLayerKVCache):
+            hidden_states = kv_cache.attend(query, key, value)
+        else:
+            hidden_states = self._cached_self_attention(
+                query,
+                key,
+                value,
+                kv_cache,
+                current_start,
+                local_attn_size,
+                sink_size,
+                max_attention_size,
+            )
         if sequence_parallel:
             hidden_states = _ft_c_output_all_to_all(hidden_states.transpose(1, 2)).transpose(1, 2)
 

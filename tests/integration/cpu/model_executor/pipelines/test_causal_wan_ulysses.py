@@ -1,4 +1,4 @@
-"""CausalWan gives the same video on one rank and under Ulysses.
+"""CausalWan gives the same video on one rank and under Ulysses, with the plain and the packed KV cache.
 
 The self-attention cache of a rank holds every token of its share of the heads. Runs the whole pipeline with
 tiny random transformers and VAE on CPU; nothing is downloaded.
@@ -48,7 +48,7 @@ def _pipeline():
     return pipe
 
 
-def _video(window_frames):
+def _video(window_frames, packed_kv_format):
     import torch
 
     return _pipeline()(
@@ -62,10 +62,11 @@ def _video(window_frames):
         max_attention_size=window_frames * _TOKENS_PER_FRAME,
         dmd_denoising_steps=[1000, 850, 350],
         flow_shift=3,
+        packed_kv_format=packed_kv_format,
     ).frames[0]
 
 
-def _worker(rank, world_size, init_method, result_queue, window_frames):
+def _worker(rank, world_size, init_method, result_queue, window_frames, packed_kv_format):
     from xfuser.config.args import xFuserArgs
     from xfuser.core.distributed import parallel_state, runtime_state
 
@@ -83,7 +84,7 @@ def _worker(rank, world_size, init_method, result_queue, window_frames):
                 args = xFuserArgs(attention_backend="SDPA", ulysses_degree=world_size)
                 engine_config, _ = args.create_config()
                 runtime_state.initialize_runtime_state(engine_config=engine_config)
-                result_queue.put(("ok", rank, _video(window_frames)))
+                result_queue.put(("ok", rank, _video(window_frames, packed_kv_format)))
             finally:
                 parallel_state.destroy_model_parallel()
                 parallel_state.destroy_distributed_environment()
@@ -93,7 +94,8 @@ def _worker(rank, world_size, init_method, result_queue, window_frames):
 
 # The window holds every latent frame, or 5 so that the last block slides it.
 @pytest.mark.parametrize("window_frames", [21, 5])
-def test_ulysses_matches_one_rank(cpu_ranks, tmp_path, window_frames):
+@pytest.mark.parametrize("packed_kv_format", [None, "bf16"])
+def test_ulysses_matches_one_rank_with_the_plain_cache(cpu_ranks, tmp_path, window_frames, packed_kv_format):
     import numpy as np
 
     videos = {
@@ -104,10 +106,10 @@ def test_ulysses_matches_one_rank(cpu_ranks, tmp_path, window_frames):
                 f"file://{tmp_path / f'init-{world_size}'}",
                 world_size=world_size,
                 output_dir=tmp_path,
-                args=(window_frames,),
+                args=(window_frames, kv_format),
             )
         ]
-        for world_size in (1, 2)
+        for world_size, kv_format in ((1, None), (2, packed_kv_format))
     }
     (reference,) = videos[1]
     assert reference.std() > 0.01

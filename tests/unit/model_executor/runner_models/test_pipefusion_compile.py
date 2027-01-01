@@ -24,15 +24,21 @@ def _restore_compiler_config():
         for name in (
             "reorder_for_compute_comm_overlap",
             "reorder_for_compute_comm_overlap_passes",
+            "dynamic_scale_rblock",
         )
         if hasattr(inductor_config, name)
     }
+    test_configs = getattr(inductor_config, "test_configs", None)
+    has_force_filter = test_configs is not None and hasattr(test_configs, "force_filter_reduction_configs")
+    saved_force_filter = test_configs.force_filter_reduction_configs if has_force_filter else None
     try:
         yield
     finally:
         torch._dynamo.config.recompile_limit = original
         for name, value in saved_inductor.items():
             setattr(inductor_config, name, value)
+        if has_force_filter:
+            test_configs.force_filter_reduction_configs = saved_force_filter
 
 
 class _Runner(xFuserModel):

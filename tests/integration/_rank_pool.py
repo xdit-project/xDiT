@@ -37,6 +37,8 @@ import warnings
 
 import pytest
 
+from tests._state_guard import check_and_restore_state, format_leak_report, is_controlled_env_var, snapshot_state
+
 # After the first rank fails, wait this long for the tracebacks of the other ranks.
 PEER_GRACE = 5
 # The longest time between two checks of the ranks.
@@ -51,23 +53,6 @@ _PR_SET_PDEATHSIG = 1
 _DEVICE_VISIBILITY = ("CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES")
 # The variables that set_rank_environment sets for one test.
 _RANK_ENVIRONMENT = ("RANK", "LOCAL_RANK", "WORLD_SIZE", "MASTER_ADDR")
-# New variables with these prefixes or names belong to a test or runtime option and
-# must not persist across pooled rank bodies. Library-init variables such as
-# AITER_ASM_DIR and TRITON_CACHE_DIR stay intact.
-_CONTROLLED_ENV_PREFIXES = (
-    "XDIT_",
-    "XFUSER_",
-    "TORCH",
-    "TRITON",
-    "CUDA_",
-    "HIP_",
-    "ROCR_",
-    "NCCL_",
-    "RCCL_",
-    "CUBLAS_",
-    "MASTER_",
-)
-_LAZY_LIBRARY_ENV_NAMES = frozenset({"TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR"})
 
 
 def fresh_ranks_requested(fresh_ranks):
@@ -342,6 +327,7 @@ def _serve(rank, parent_pid, task_queue, result_queue, hide):
         saved_environment = dict(os.environ)
         saved_cwd = os.getcwd()
         set_rank_environment(rank, world_size)
+        state_snapshot = snapshot_state(include_process_state=False, include_xfuser_state=True)
         error = None
         value = None
         try:
@@ -358,6 +344,13 @@ def _serve(rank, parent_pid, task_queue, result_queue, hide):
                 error = f"rank {rank}:\nstate reset failed:\n{traceback.format_exc()}"
         _restore_environment(saved_environment)
         os.chdir(saved_cwd)
+        if error is None:
+            try:
+                leaks = check_and_restore_state(state_snapshot)
+                if leaks:
+                    error = format_leak_report(f"rank {rank}", leaks)
+            except BaseException:
+                error = f"rank {rank}:\nstate guard failed:\n{traceback.format_exc()}"
         if error is None:
             # The parent reads the value only after all ranks passed their body and reset.
             try:
@@ -410,13 +403,7 @@ def _restore_environment(saved):
     sets TRITON_CACHE_DIR on first compile. Thus those new variables stay. Remove
     new test and runtime variables such as ``XDIT_*`` and ``XFUSER_*``.
     """
-    new_controlled = [
-        name
-        for name in os.environ
-        if name not in saved
-        and name not in _LAZY_LIBRARY_ENV_NAMES
-        and (name in _RANK_ENVIRONMENT or name.startswith(_CONTROLLED_ENV_PREFIXES))
-    ]
+    new_controlled = [name for name in os.environ if name not in saved and is_controlled_env_var(name)]
     for name in (*_RANK_ENVIRONMENT, *new_controlled, *saved):
         if name not in saved:
             os.environ.pop(name, None)

@@ -18,6 +18,7 @@ import pytest
 pytestmark = pytest.mark.slow
 
 UNIT_CONFTEST = Path(__file__).resolve().parents[2] / "unit" / "conftest.py"
+ROOT_CONFTEST = Path(__file__).resolve().parents[2] / "conftest.py"
 
 RUNTIME_MODULES = ("torch", "xfuser.envs", "xfuser.model_executor", "xfuser.core.distributed", "diffusers", "aiter")
 
@@ -60,6 +61,18 @@ def test_unit_conftest_loads_without_the_runtime():
         f"""
         import runpy
         runpy.run_path({str(UNIT_CONFTEST)!r})
+        report()
+        """
+    )
+
+    assert report["runtime_modules"] == []
+
+
+def test_root_conftest_loads_without_the_runtime():
+    _, report = _run(
+        f"""
+        import runpy
+        runpy.run_path({str(ROOT_CONFTEST)!r})
         report()
         """
     )

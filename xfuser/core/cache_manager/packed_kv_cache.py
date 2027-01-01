@@ -374,11 +374,14 @@ class PackedKVCache:
     def _is_capturing(self) -> bool:
         return self.device.type == "cuda" and torch.cuda.is_current_stream_capturing()
 
+    def _active_length(self) -> int:
+        """Host copy of ``seqlens``, which place() and commit() write: reading the tensor would wait for the GPU."""
+        return sum(self._place_state) if self._place_state else self.length
+
     def _active_kv_splits(self, sq: int, hq: int) -> int:
         if self._is_capturing():
             return self._place_splits
-        sk = int(self.seqlens.item())
-        return self._resolve_splits(sq, sk, hq)
+        return self._resolve_splits(sq, self._active_length(), hq)
 
     def put(
         self, layer_idx: int, k: torch.Tensor, v: torch.Tensor
@@ -506,7 +509,7 @@ class PackedKVCache:
         if not self.packed:
             if self._bf16_aiter and q.dtype == torch.bfloat16 and q.is_cuda and self._aiter_accepts_gqa(q.shape[2]):
                 return self._attend_bf16_aiter(layer_idx, q, scale, out=out)
-            end = int(self.seqlens.item())
+            end = self._active_length()
             res = _pytorch_gqa_attention(q, self.k[layer_idx][:, :end], self.v[layer_idx][:, :end], scale)
             if out is not None:
                 out.copy_(res)

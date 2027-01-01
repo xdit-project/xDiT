@@ -1,3 +1,5 @@
+import types
+
 import torch
 from typing import Optional
 
@@ -130,21 +132,77 @@ def _reorder_tokens_compile_friendly(tokens, top_scores, top_indices, num_expert
     return permuted_tokens, counts, sorted_positions, sorted_scores, num_tokens, top_k
 
 
+def _gather_freqs_cis_npu(freqs_cis, position_ids, n_axes):
+    """Gather the complex64 RoPE table without complex64 advanced indexing.
+
+    Ascend's aclnn rejects ``freqs_cis[i][position_ids[:, i]]`` (complex64
+    advanced indexing, aclnnIndex error 161002). Gathering the real (cos, sin)
+    view with real advanced indexing and restoring complex64 via
+    ``torch.view_as_complex`` is bit-identical on every platform, so the
+    complex64 output contract, device, shape and values are all preserved.
+    """
+    return torch.cat(
+        [torch.view_as_complex(torch.view_as_real(freqs_cis[i])[position_ids[:, i]]) for i in range(n_axes)],
+        dim=-1,
+    )
+
+
+def _rope_forward_safe_npu(rope_module, position_ids):
+    """NPU-safe replica of ``LingBotVideoRotaryEmbedding.forward``.
+
+    Mirrors the stock lazy table-build / grow-and-rebuild / device-move
+    semantics, but avoids the two primitives Ascend rejects: int32
+    ``Tensor.max`` (aclnnMaxDim error 161002) and complex64 advanced indexing.
+    Output is the same complex64 tensor the stock forward would produce.
+    """
+    device = position_ids.device
+    max_vals = position_ids.to(torch.int64).max(dim=0).values.tolist()
+    needs_rebuild = rope_module.freqs_cis is None or any(m >= lim for m, lim in zip(max_vals, rope_module.axes_lens))
+    if needs_rebuild:
+        for i in range(len(rope_module.axes_lens)):
+            if max_vals[i] >= rope_module.axes_lens[i]:
+                rope_module.axes_lens[i] = int(max_vals[i] * 1.5) + 1
+        rope_module.freqs_cis = rope_module.precompute_freqs_cis(
+            rope_module.axes_dims, tuple(rope_module.axes_lens), theta=rope_module.theta
+        )
+        rope_module.freqs_cis = [fc.to(device) for fc in rope_module.freqs_cis]
+    elif rope_module.freqs_cis[0].device != device:
+        rope_module.freqs_cis = [fc.to(device) for fc in rope_module.freqs_cis]
+    return _gather_freqs_cis_npu(rope_module.freqs_cis, position_ids, len(rope_module.axes_dims))
+
+
+def _rope_forward_safe(rope_module, position_ids):
+    """Instance forward: NPU-safe replica, or the stock forward on other devices.
+
+    Installed instance-level only (this rope module's ``forward`` attribute);
+    no global monkeypatch. On CUDA/ROCm it delegates to the stock forward so the
+    original execution path is untouched.
+    """
+    if position_ids.device.type != "npu":
+        return rope_module._stock_forward(position_ids)
+    return _rope_forward_safe_npu(rope_module, position_ids)
+
+
 def _rope_forward_no_rebuild(rope_module, position_ids):
     """RoPE forward that skips the lazy table rebuild check.
 
     The table must be pre-built via a warmup call before torch.compile.
     Eliminates the data-dependent `max_vals >= axes_lens` graph break.
+
+    Only Ascend needs the real-view gather; everywhere else keep the stock
+    complex64 advanced indexing so the compiled path is unchanged on CUDA/ROCm.
     """
     if rope_module.freqs_cis is None:
         return rope_module._original_forward(position_ids)
     device = position_ids.device
     if rope_module.freqs_cis[0].device != device:
         rope_module.freqs_cis = [fc.to(device) for fc in rope_module.freqs_cis]
-    return torch.cat(
-        [rope_module.freqs_cis[i][position_ids[:, i]] for i in range(len(rope_module.axes_dims))],
-        dim=-1,
-    )
+    if device.type != "npu":
+        return torch.cat(
+            [rope_module.freqs_cis[i][position_ids[:, i]] for i in range(len(rope_module.axes_dims))],
+            dim=-1,
+        )
+    return _gather_freqs_cis_npu(rope_module.freqs_cis, position_ids, len(rope_module.axes_dims))
 
 
 class xFuserLingBotVideoTransformer3DWrapper:
@@ -164,16 +222,47 @@ class xFuserLingBotVideoTransformer3DWrapper:
             {},
         )
         model._install_usp_attention = cls._install_usp_attention.__get__(model)
+        model._install_npu_safe_rope = cls._install_npu_safe_rope.__get__(model)
         model.prepare_for_compile = cls.prepare_for_compile.__get__(model)
         model._install_usp_attention()
+        model._install_npu_safe_rope()
         model._usp_attention_installed = True
         return model
+
+    def _install_npu_safe_rope(self):
+        """Install an NPU-safe forward on this rope instance only.
+
+        Ascend rejects int32 ``Tensor.max`` and complex64 advanced indexing, both
+        of which the stock ``LingBotVideoRotaryEmbedding.forward`` uses. Replace
+        this instance's ``forward`` with a device-dispatching replica: it runs
+        the NPU-safe gather on NPU and delegates to the stock forward elsewhere,
+        so CUDA/ROCm keep the original execution path. Instance-level only — no
+        global monkeypatch.
+        """
+        rope = self.rope
+        if getattr(rope, "_npu_safe_rope_installed", False):
+            return
+        rope._stock_forward = rope.forward
+        # A bound method, not a lambda with the rope as a default argument: when
+        # the model is deep-copied, ``copy.deepcopy`` deep-copies the bound
+        # method's ``__self__`` so the copy routes to its own rope. A lambda's
+        # default-argument capture is shared as-is and would keep mutating the
+        # original rope's table after a copy.
+        rope.forward = types.MethodType(_rope_forward_safe, rope)
+        rope._npu_safe_rope_installed = True
 
     def prepare_for_compile(self, height, width, num_frames, vae_scale_temporal=4, vae_scale_spatial=8):
         """Pre-build RoPE table and patch forward to skip the rebuild check.
 
         Must be called before torch.compile to eliminate graph breaks from
         the data-dependent rebuild logic in LingBotVideoRotaryEmbedding.
+
+        Idempotent: a repeated call first rolls the rope's forward back to the
+        device-dispatching forward so the warmup below re-grows the table for
+        the (possibly larger) new position range through the rebuild-capable
+        path, then re-installs the no-rebuild forward. ``_original_forward``
+        therefore always captures the dispatcher, never a previous no-rebuild
+        wrapper.
         """
         _, _, make_joint_position_ids_fn, _ = get_lingbot_video_classes()
         pF, pH, pW = self.config.patch_size
@@ -183,9 +272,19 @@ class xFuserLingBotVideoTransformer3DWrapper:
         max_text_len = 512
         device = next(self.parameters()).device
         pos_ids = make_joint_position_ids_fn(max_text_len, gt, gh, gw, device)
+        # The device-dispatching forward must be in place for the warmup. On a
+        # repeated call the rope's forward is the no-rebuild wrapper, so roll it
+        # back to the dispatcher (kept in ``_original_forward``) first; otherwise
+        # the warmup would gather with the stale table and never grow it for a
+        # larger range. ``_install_npu_safe_rope`` is idempotent and keeps the
+        # dispatcher the source of truth on the first call.
+        self._install_npu_safe_rope()
+        if getattr(self.rope, "_no_rebuild_forward_installed", False):
+            self.rope.forward = self.rope._original_forward
         self.rope(pos_ids)
         self.rope._original_forward = self.rope.forward
-        self.rope.forward = lambda pos_ids, _r=self.rope: _rope_forward_no_rebuild(_r, pos_ids)
+        self.rope.forward = types.MethodType(_rope_forward_no_rebuild, self.rope)
+        self.rope._no_rebuild_forward_installed = True
         # Patch MoE _reorder_tokens to avoid dynamic-shape torch.where graph breaks
         from lingbot_video.transformer_lingbot_video import LingBotVideoSparseMoeBlock
 

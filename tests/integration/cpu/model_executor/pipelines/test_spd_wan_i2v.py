@@ -67,7 +67,14 @@ def model_and_calls(monkeypatch):
     monkeypatch.setattr(pipeline_wan_i2v, "get_classifier_free_guidance_world_size", lambda: 1)
     calls = []
     model = object.__new__(xFuserWan22I2VModel)
-    model.config = SimpleNamespace(use_spd=True, spd_scales=(0.5, 1.0), spd_tolerance=0.01, cache_method=None)
+    model.config = SimpleNamespace(
+        use_spd=True,
+        spd_scales=(0.5, 1.0),
+        spd_tolerance=0.01,
+        spd_full_steps=5,
+        spd_window=0.0,
+        cache_method=None,
+    )
     model.pipe = pipeline_wan_i2v.xFuserWanImageToVideoPipeline(
         tokenizer=None,
         text_encoder=None,

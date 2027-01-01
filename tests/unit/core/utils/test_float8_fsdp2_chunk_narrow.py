@@ -31,7 +31,11 @@ def float8_weight():
     with torch.inference_mode():
         torch.manual_seed(0)
         linear = torch.nn.Linear(_COLS, _ROWS, bias=False, dtype=torch.bfloat16)
-        quantize_(linear, Float8DynamicActivationFloat8WeightConfig(granularity=PerTensor()))
+        # Preserve Inductor settings for the tests that follow.
+        quantize_(
+            linear,
+            Float8DynamicActivationFloat8WeightConfig(granularity=PerTensor(), set_inductor_config=False),
+        )
         weight = linear.weight.data
         assert isinstance(weight, Float8Tensor)
         yield weight

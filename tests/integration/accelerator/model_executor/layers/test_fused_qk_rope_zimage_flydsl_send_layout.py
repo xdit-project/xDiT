@@ -57,15 +57,44 @@ def test_send_layout_is_the_plain_output_regrouped_per_peer(batch, seq_len, head
         assert torch.equal(got, to_send_layout(want, world))
 
 
+@pytest.mark.parametrize("world", [1, 8], ids=["plain", "send-layout"])
+def test_real_table_gives_the_same_output_as_the_complex_table_it_views(world):
+    query, key, norm_q, norm_k, freqs = _inputs(2, 1024, 30, fused_projection=True)
+
+    with torch.no_grad():
+        from_complex = fused.flydsl_fused_qk_norm_rope(query, key, norm_q, norm_k, freqs, send_world=world)
+        from_real = fused.flydsl_fused_qk_norm_rope(
+            query, key, norm_q, norm_k, torch.view_as_real(freqs).flatten(-2), send_world=world
+        )
+
+    for got, want in zip(from_real, from_complex):
+        assert torch.equal(got, want)
+
+
 def test_send_layout_under_torch_compile_matches_eager():
+    """The real (cos, sin) table, which the Z-Image transformer gives, puts no complex tensor in the graph.
+
+    Inductor generates no code for complex operators and calls eager ATen for each of them.
+    """
     query, key, norm_q, norm_k, freqs = _inputs(2, 256, 30, fused_projection=True)
+    freqs = torch.view_as_real(freqs).flatten(-2)
+    graph_dtypes = set()
+
+    def inductor_recording_dtypes(graph_module, example_inputs):
+        for node in graph_module.graph.nodes:
+            value = node.meta.get("example_value")
+            if isinstance(value, torch.Tensor):
+                graph_dtypes.add(value.dtype)
+        return torch._inductor.compile(graph_module, example_inputs)
 
     def prologue(q, k):
         return fused.flydsl_fused_qk_norm_rope(q, k, norm_q, norm_k, freqs, send_world=8)
 
     with torch.no_grad():
         eager = prologue(query, key)
-        compiled = torch.compile(prologue, fullgraph=True)(query, key)
+        compiled = torch.compile(prologue, fullgraph=True, backend=inductor_recording_dtypes)(query, key)
 
     for got, want in zip(compiled, eager):
         assert torch.equal(got, want)
+    assert torch.float32 in graph_dtypes  # the table is in the graph
+    assert not any(dtype.is_complex for dtype in graph_dtypes)

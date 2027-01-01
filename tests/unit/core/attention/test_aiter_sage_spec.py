@@ -2,7 +2,9 @@
 
 AITER_SAGE refuses causal calls: its v1 kernel is never passed `causal`, so a
 causal call would silently get full attention. The v2 backends refuse every
-device but gfx950, the only one that AITER's MXFP4 wrapper serves.
+device but gfx950, the only one that AITER's MXFP4 wrapper serves. The v1
+rows carry a CUDA/ROCm platform requirement, so a machine where aiter imports
+but is neither -- an NPU -- is refused at selection instead of at a later call.
 """
 
 from unittest import mock
@@ -13,6 +15,24 @@ import torch
 from xfuser.core.attention import registry, requirements
 from xfuser.core.attention.requirements import ARCH, All
 from xfuser.core.attention.spec import AttentionBackendType, AttnCall
+
+_SAGE_V1_TARGET = "aiter.ops.triton.attention.fav3_sage:fav3_sage_wrapper_func"
+_SAGE_LUT_TARGET = "aiter.ops.triton.attention.utils:block_attn_mask_to_ragged_lut"
+_V1_BACKENDS = ("AITER_SAGE", "AITER_SPARSE_SAGE", "AITER_SPARGE")
+
+
+def _make_sage_symbols_present(monkeypatch):
+    """Resolve every symbol the v1 rows depend on, leaving only the platform
+    gate to fail the requirement."""
+    real = requirements._resolve_with_reason
+    present = {_SAGE_V1_TARGET, _SAGE_LUT_TARGET}
+
+    def _resolve(target):
+        if target in present:
+            return (object(), None)
+        return real(target)
+
+    monkeypatch.setattr(requirements, "_resolve_with_reason", _resolve)
 
 
 def test_aiter_sage_refuses_causal_calls_and_serves_the_rest():
@@ -51,3 +71,36 @@ def test_sage_v2_backends_are_available_only_on_gfx950(name, arch, served):
             assert (gates[0].unmet() is None) is served
     finally:
         requirements._arch_of.cache_clear()
+
+
+@pytest.mark.parametrize("name", _V1_BACKENDS)
+def test_sage_v1_backends_are_unavailable_on_npu_even_when_the_symbol_resolves(monkeypatch, name):
+    """The v1 Triton kernels are CUDA/ROCm-only, so an NPU with aiter importable
+    must be refused at selection, not at a later call."""
+    _make_sage_symbols_present(monkeypatch)
+    monkeypatch.setattr(requirements, "_platform", lambda: "npu")
+    reason = registry.get(AttentionBackendType[name]).unavailable()
+    assert reason is not None
+    assert "found npu" in reason
+
+
+@pytest.mark.parametrize("platform", ["cuda", "rocm"])
+def test_sage_v1_platform_gate_accepts_cuda_and_rocm(monkeypatch, platform):
+    """The V1 requirement stays satisfied on the platforms its kernels serve."""
+    from xfuser.core.attention.backends.aiter_sage.spec import V1
+
+    _make_sage_symbols_present(monkeypatch)
+    monkeypatch.setattr(requirements, "_platform", lambda: platform)
+    assert V1.unmet() is None
+
+
+def test_sage_v1_platform_gate_refuses_an_npu(monkeypatch):
+    """The V1 requirement itself names the refused platform, so every row that
+    composes it (AITER_SAGE, AITER_SPARSE_SAGE, AITER_SPARGE) is covered."""
+    from xfuser.core.attention.backends.aiter_sage.spec import V1
+
+    _make_sage_symbols_present(monkeypatch)
+    monkeypatch.setattr(requirements, "_platform", lambda: "npu")
+    reason = V1.unmet()
+    assert reason is not None
+    assert "found npu" in reason

@@ -3,6 +3,19 @@ import pytest
 from xfuser.config.args import xFuserArgs
 
 
+@pytest.fixture
+def npu_off(monkeypatch):
+    """Pin a non-NPU device premise so the ROCm-only --ulysses_a2a sdma path stays reachable.
+
+    args.py imports _is_npu lazily inside _validate_ulysses_a2a, so patching the
+    envs module attribute (the real import source) keeps the mock effective.
+    """
+    import xfuser.envs as envs
+
+    monkeypatch.setattr(envs, "_is_npu", lambda: False)
+
+
+@pytest.mark.usefixtures("npu_off")
 def test_per_config_builders_populate_expected_fields():
     args = xFuserArgs(
         model="black-forest-labs/FLUX.1-dev",
@@ -18,7 +31,7 @@ def test_per_config_builders_populate_expected_fields():
         attention_a2a="none",
         ulysses_a2a="sdma",
         ulysses_sdma_head_groups=None,
-        ulysses_sdma_group_streams=True,
+        ulysses_sdma_overlap_qkv=True,
         data_parallel_degree=4,
         use_cfg_parallel=False,
         ulysses_degree=1,
@@ -62,8 +75,8 @@ def test_per_config_builders_populate_expected_fields():
     assert runtime_cfg.mha_v4_kv_splits == 4
     assert runtime_cfg.sparseattn_block_size == (64, 128)
     assert runtime_cfg.ulysses_a2a.mode == "sdma"
-    assert runtime_cfg.ulysses_a2a.head_groups == 2
-    assert runtime_cfg.ulysses_a2a.group_streams is True
+    assert runtime_cfg.ulysses_a2a.head_groups is None
+    assert runtime_cfg.ulysses_a2a.overlap_qkv is True
 
     parallel_cfg = args._build_parallel_config()
     assert parallel_cfg.world_size == 4

@@ -16,6 +16,19 @@ from typing import Optional, Tuple
 import torch
 
 
+def _shown(value) -> str:
+    """``value`` for a reason message, or a placeholder while torch.compile traces.
+
+    Lengths and shapes can be symbolic in a compiled block: a varlen packing's ``max_seqlen_k``
+    changes with the prompt, a sequence length with the resolution. Formatting one would make it
+    concrete, which guards the graph on that exact value (or breaks the graph), so every new
+    length would compile again. Eager calls show the value.
+    """
+    if torch.compiler.is_compiling():
+        return "(not shown under torch.compile)"
+    return str(value)
+
+
 class CallConstraint:
     """``unmet()`` returns a reason, or None when the call is acceptable."""
 
@@ -93,7 +106,7 @@ class MIN_KEY_LENGTH(CallConstraint):
         length = key.shape[2] if call.varlen is None else call.varlen.max_seqlen_k
         if length >= self.minimum:
             return None
-        return f"needs at least {self.minimum} keys, got {length}"
+        return f"needs at least {self.minimum} keys, got {_shown(length)}"
 
 
 @dataclass(frozen=True)
@@ -156,12 +169,12 @@ class _PackedKeys(CallConstraint):
         if valid_kv_len is None:
             return None
         if not 0 < valid_kv_len <= key.shape[2]:
-            return f"needs valid_kv_len in [1, {key.shape[2]}], got {valid_kv_len}"
+            return f"needs valid_kv_len in [1, {_shown(key.shape[2])}], got {_shown(valid_kv_len)}"
         if call.varlen.max_seqlen_k != valid_kv_len:
             return (
                 "needs a trailing pad, whose longest segment is its valid key "
-                f"count: valid_kv_len={valid_kv_len} but "
-                f"max_seqlen_k={call.varlen.max_seqlen_k}"
+                f"count: valid_kv_len={_shown(valid_kv_len)} but "
+                f"max_seqlen_k={_shown(call.varlen.max_seqlen_k)}"
             )
         return None
 
@@ -209,7 +222,7 @@ class _SameQKV(CallConstraint):
             return None
         return (
             "supports equal query, key, and value shapes only, "
-            f"got {tuple(query.shape)}, {tuple(key.shape)}, {tuple(value.shape)}"
+            f"got {_shown(tuple(query.shape))}, {_shown(tuple(key.shape))}, {_shown(tuple(value.shape))}"
         )
 
 

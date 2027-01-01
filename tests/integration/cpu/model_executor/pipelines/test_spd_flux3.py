@@ -20,6 +20,12 @@ from diffusers import ClassifierFreeGuidance, Flux3Transformer2DModel, FlowMatch
 from diffusers.modular_pipelines.flux3.before_denoise import _prepare_image_ids  # noqa: E402
 from diffusers.modular_pipelines.flux3.modular_pipeline import Flux3ModularPipeline  # noqa: E402
 
+from xfuser.core.spectral_progressive_diffusion import (  # noqa: E402
+    PowerLaw,
+    PowerLawPlanner,
+    ScheduledPlanner,
+    StageSettings,
+)
 from xfuser.core.spectral_progressive_diffusion.hooks import observe_native_steps, spd_request  # noqa: E402
 from xfuser.model_executor.models.runner_models import flux3  # noqa: E402
 
@@ -36,7 +42,6 @@ TRANSFORMER = dict(
 )
 SHIFT = 6.93  # the FLUX.3 set-timesteps block's static shift
 STEPS, INDEX = 8, 3
-TOLERANCE = 0.01
 # Patch grids: 112x80 pixels at 16 pixels per token for text-to-image (odd on both axes); reference
 # editing without a size takes the reference image's own grid.
 PATCHES = {"text": (7, 5), "reference": (5, 4)}
@@ -87,25 +92,22 @@ def grids(route):
     return cells, tuple(math.floor(0.5 * size / 2 + 0.5) * 2 for size in cells)
 
 
-def plan(route):
-    """Power whose Eq. 9 activation falls between steps INDEX - 1 and INDEX, and the Eq. 6 aligned time."""
+def aligned_time(route):
+    """The Eq. 6 time of the step that starts on the full grid."""
     cells, grid = grids(route)
-    values = native_sigmas()
-    threshold = (values[INDEX - 1] + values[INDEX]) / 2
-    s = 1 / threshold - 1
-    power = (-(1 - TOLERANCE) + math.sqrt((1 - TOLERANCE) ** 2 + 4 * TOLERANCE / s**2)) / 2
+    sigma = native_sigmas()[INDEX]
     r = math.sqrt(cells[0] * cells[1] / (grid[0] * grid[1]))
-    return power, r * values[INDEX] / (1 + (r - 1) * values[INDEX])
+    return r * sigma / (1 + (r - 1) * sigma)
 
 
-def make(route, scheduler=None, *, num_single_layers=1):
+def make(route, *, num_single_layers=1):
     torch.manual_seed(0)
     transformer = Flux3Transformer2DModel(**TRANSFORMER, num_single_layers=num_single_layers).eval()
     blocks = flux3_blocks.Flux3ImageConditionedCoreDenoiseStep() if route == "reference" else None
     pipe = Flux3ModularPipeline(blocks=blocks or flux3_blocks.Flux3CoreDenoiseStep())
     pipe.update_components(
         transformer=transformer,
-        scheduler=scheduler or FlowMatchEulerDiscreteScheduler(shift=SHIFT),
+        scheduler=FlowMatchEulerDiscreteScheduler(shift=SHIFT),
         guider=ClassifierFreeGuidance(guidance_scale=3.5),
     )
     pipe.set_progress_bar_config(disable=True)
@@ -130,8 +132,9 @@ def inputs(route, **overrides):
     return {**values, **overrides}
 
 
-def spd(power, **kwargs):
-    return dict(spd_scales=[0.5, 1.0], spd_tolerance=TOLERANCE, spd_power=lambda cutoff, full: power, **kwargs)
+def spd(**kwargs):
+    """One change to full size at step INDEX, on the native schedule."""
+    return dict(spd_planner=ScheduledPlanner(lambda pipe: INDEX), spd_settings=StageSettings((0.5, 1.0)), **kwargs)
 
 
 def run(pipe, route, **kwargs):
@@ -152,15 +155,15 @@ def leaves(pipe):
     return found
 
 
-@pytest.mark.parametrize("scales", [None, [1.0]])
+@pytest.mark.parametrize("settings", [None, StageSettings((1.0,))])
 @pytest.mark.parametrize("route", ["text", "reference"])
-def test_off_and_full_scale_requests_are_the_native_call(route, scales):
+def test_off_and_full_scale_requests_are_the_native_call(route, settings):
     native, _ = make(route)
     expected = native(**inputs(route))
     pipe, _ = make(route)
     blocks = leaves(pipe)
 
-    out = run(pipe, route, spd_scales=scales)
+    out = run(pipe, route, spd_settings=settings)
 
     assert torch.equal(out, expected)
     assert all(a is b for a, b in zip(leaves(pipe), blocks)) and len(leaves(pipe)) == len(blocks)
@@ -168,14 +171,14 @@ def test_off_and_full_scale_requests_are_the_native_call(route, scales):
 
 @pytest.mark.parametrize("route", ["text", "reference"])
 def test_each_cfg_branch_follows_the_plan_with_native_ids_and_time(route):
-    power, target = plan(route)
+    target = aligned_time(route)
     cells, grid = grids(route)
     native, native_calls = make(route)
     native(**inputs(route))
     pipe, calls = make(route)
     transitions = []
 
-    out = run(pipe, route, **spd(power, spd_on_transition=transitions.append))
+    out = run(pipe, route, **spd(spd_on_transition=transitions.append))
 
     assert [(t.index, t.old_grid, t.new_grid) for t in transitions] == [(INDEX, grid, cells)]
     assert out.shape == (1, 8, *PATCHES[route]) and torch.isfinite(out).all()
@@ -197,8 +200,27 @@ def test_each_cfg_branch_follows_the_plan_with_native_ids_and_time(route):
     torch.testing.assert_close(calls[0]["hidden_states"].double(), first, rtol=0, atol=1e-5)
 
 
+def test_power_law_request_runs_full_steps_then_stages_on_its_respaced_times():
+    pipe, calls = make("text")
+    cells, grid = grids("text")
+    planner = PowerLawPlanner(PowerLaw(amplitude=0.005, beta=1.0))  # weak detail: the noise covers it until late
+    settings = dict(spd_planner=planner, spd_settings=StageSettings((0.5, 1.0), full_steps=2))
+
+    first = run(pipe, "text", **settings)
+
+    drop, growth = pipe.spd_diagnostics["transitions"]
+    assert (drop["index"], drop["old_grid"], drop["new_grid"]) == (2, cells, grid)
+    assert 3 < growth["index"] < STEPS and growth["new_grid"] == cells
+    assert len(calls) == 2 * STEPS
+    for j, call in enumerate(calls):
+        patches = tuple(size // 2 for size in (grid if 2 <= j // 2 < growth["index"] else cells))
+        assert torch.equal(call["img_ids"], _prepare_image_ids(*patches, 0.5))
+        torch.testing.assert_close(call["timestep"], pipe.scheduler.sigmas[j // 2].view(1), rtol=0, atol=1e-6)
+    assert abs(float(pipe.scheduler.sigmas[-2]) - native_sigmas()[-2]) > 1e-3  # not the native tail
+    assert torch.equal(run(pipe, "text", **settings), first)
+
+
 def test_repeated_and_failed_requests_restore_the_native_blocks():
-    power, _ = plan("text")
     pipe, _ = make("text")
     blocks = leaves(pipe)
     copies = []
@@ -207,19 +229,19 @@ def test_repeated_and_failed_requests_restore_the_native_blocks():
         copies.append(pipe.blocks)
 
     handle = pipe.transformer.register_forward_pre_hook(read_blocks, with_kwargs=True)
-    first = run(pipe, "text", **spd(power))
+    first = run(pipe, "text", **spd())
     assert copies and all(blocks is not pipe._blocks for blocks in copies)
 
     def fail(transition):
         raise RuntimeError("transition failed")
 
     with pytest.raises(RuntimeError, match="transition failed"):
-        run(pipe, "text", **spd(power, spd_on_transition=fail))
+        run(pipe, "text", **spd(spd_on_transition=fail))
 
     handle.remove()
     assert all(a is b for a, b in zip(leaves(pipe), blocks)) and "_xdit_spd_request" not in pipe.__dict__
     assert not pipe.transformer._forward_pre_hooks
-    assert torch.equal(run(pipe, "text", **spd(power)), first)
+    assert torch.equal(run(pipe, "text", **spd()), first)
 
 
 def test_dbcache_recomputes_after_a_grid_change_and_starts_clean_next_request(monkeypatch):
@@ -244,8 +266,7 @@ def test_dbcache_recomputes_after_a_grid_change_and_starts_clean_next_request(mo
         cache_config='{"max_warmup_steps":1,"residual_diff_threshold":0.99}',
         adapter_config=cache.adapter,
     )
-    power, _ = plan("text")
-    settings = spd(power, spd_on_transition=spd_cache_transition_hook(transformer))
+    settings = spd(spd_on_transition=spd_cache_transition_hook(transformer))
 
     first = run(pipe, "text", **settings)
     first_steps = compute_steps.copy()
@@ -284,15 +305,11 @@ def test_native_steps_observes_the_modular_noise_and_final_state():
     assert all(a is b for a, b in zip(leaves(pipe), blocks)) and len(leaves(pipe)) == len(blocks)
 
 
-def test_wrong_size_latents_and_dynamic_shift_are_refused_before_denoising():
-    power, _ = plan("text")
+def test_wrong_size_latents_are_refused_before_denoising():
     pipe, calls = make("text")
     with pytest.raises(ValueError, match="full \\(7, 5\\) patch grid"):
-        run(pipe, "text", latents=torch.zeros(1, 8, 4, 3), **spd(power))
-    dynamic, dynamic_calls = make("text", FlowMatchEulerDiscreteScheduler(shift=SHIFT, use_dynamic_shifting=True))
-    with pytest.raises(ValueError, match="static-shift"):
-        run(dynamic, "text", **spd(power))
-    assert calls == [] and dynamic_calls == []
+        run(pipe, "text", latents=torch.zeros(1, 8, 4, 3), **spd())
+    assert calls == []
 
 
 def test_shifted_custom_timesteps_are_refused_and_restore_modular_blocks():
@@ -300,7 +317,44 @@ def test_shifted_custom_timesteps_are_refused_and_restore_modular_blocks():
     blocks = leaves(pipe)
     timesteps = np.linspace(1000, 1000 / STEPS, STEPS).tolist()
     with pytest.raises(ValueError, match="timesteps.*sigmas"):
-        run(pipe, "text", timesteps=timesteps, **spd(1.0))
+        run(pipe, "text", timesteps=timesteps, **spd())
     assert all(a is b for a, b in zip(leaves(pipe), blocks))
     assert "_xdit_spd_request" not in pipe.__dict__
     assert not pipe.transformer._forward_pre_hooks
+
+
+def test_window_steps_alternate_the_axes_of_a_non_square_image(monkeypatch):
+    """The native transformer applies no window, and its image tokens commute: the transposed steps
+    must leave the result as it is."""
+    from xfuser.core.attention.spec import ATTENTION_WINDOW_KEY
+    from xfuser.core.spectral_progressive_diffusion import hooks
+
+    monkeypatch.setattr(hooks, "_DENSE_TOKENS", 0)
+    planner = flux3.xFuserFlux3KleinBaseModel.spd_planner
+    settings = dict(scales=(0.5, 1.0), full_steps=2)
+    pipe, plain_calls = make("text")
+    expected = run(pipe, "text", spd_planner=planner, spd_settings=StageSettings(**settings))
+    pipe, calls = make("text")
+
+    out = run(pipe, "text", spd_planner=planner, spd_settings=StageSettings(**settings, window=0.5))
+
+    torch.testing.assert_close(out, expected, rtol=0, atol=1e-4)
+    windowed = 0
+    for j, (call, plain) in enumerate(zip(calls, plain_calls, strict=True)):
+        window = (call.get("attention_kwargs") or {}).get(ATTENTION_WINDOW_KEY)
+        ids = plain["img_ids"]
+        if window is not None:
+            windowed += 1
+            h, w = (int(ids[:, axis].unique().numel()) for axis in (1, 2))
+            assert 0 < int(window.half) * 2 < h * w and window.text == 0
+            if j // 2 % 2:
+                ids = ids.view(h, w, -1).transpose(0, 1).flatten(0, 1)
+        assert torch.equal(call["img_ids"], ids)
+    assert windowed >= 4
+
+
+def test_window_refuses_reference_images():
+    pipe, _ = make("reference")
+    planner = flux3.xFuserFlux3KleinBaseModel.spd_planner
+    with pytest.raises(ValueError, match="reference images"):
+        run(pipe, "reference", spd_planner=planner, spd_settings=StageSettings((0.5, 1.0), window=1.0))

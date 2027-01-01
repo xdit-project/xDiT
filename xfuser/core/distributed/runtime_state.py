@@ -32,6 +32,7 @@ from xfuser.core.attention.spec import AttentionBackendType
 from xfuser.core.distributed.attention_a2a import (
     activate_attention_a2a_backend,
     configure_attention_a2a,
+    resolve_attention_a2a_backend,
     shutdown_attention_a2a,
 )
 from xfuser.core.distributed.attention_schedule import AttentionSchedule, GemmPrecisionSchedule
@@ -59,6 +60,7 @@ from .parallel_state import (
     get_sequence_parallel_rank,
     get_sequence_parallel_world_size,
     get_tensor_model_parallel_world_size,
+    get_ulysses_parallel_group,
     get_ulysses_parallel_world_size,
     init_distributed_environment,
     initialize_model_parallel,
@@ -155,7 +157,24 @@ class RuntimeState(metaclass=ABCMeta):
         configure_attention_a2a(
             self.runtime_config.attention_a2a,
             self.attention_backend,
+            hybrid_schedule=self.runtime_config.use_hybrid_attn_schedule,
         )
+        # Who issues the SDMA sends, before compilation or a call asks.
+        from xfuser.model_executor.layers.usp_sdma import resolve_kernel_issue
+
+        resolve_kernel_issue(self.runtime_config.ulysses_a2a, self.parallel_config.ulysses_degree)
+        if self.runtime_config.pre_attention_monokernel:
+            from xfuser.model_executor.layers.monokernel import require_pre_attention_monokernel
+
+            require_pre_attention_monokernel()
+        if self.runtime_config.post_attention_monokernel:
+            from xfuser.model_executor.layers.monokernel import require_post_attention_monokernel
+
+            require_post_attention_monokernel()
+        if self.runtime_config.ulysses_a2a.mode == "flydsl":
+            from xfuser.core.distributed import flydsl_ulysses
+
+            flydsl_ulysses.preflight(get_ulysses_parallel_group())
         cross_attention_backend = self._select_cross_attention_backend(config)
         self.set_cross_attention_backend(cross_attention_backend)
         self.fp8_comms = Fp8CommsState.from_config(config)
@@ -205,7 +224,16 @@ class RuntimeState(metaclass=ABCMeta):
                 )
 
     def destroy_distributed_env(self):
-        shutdown_attention_a2a()
+        from xfuser.core.distributed import flydsl_ulysses
+        from xfuser.model_executor.layers.monokernel import shutdown_monokernel
+
+        try:
+            flydsl_ulysses.shutdown()
+        finally:
+            try:
+                shutdown_monokernel()
+            finally:
+                shutdown_attention_a2a()
         if model_parallel_is_initialized():
             destroy_model_parallel()
         destroy_distributed_environment()
@@ -603,7 +631,7 @@ class DiTRuntimeState(RuntimeState):
         for backend in set(attention_schedule.backends):
             self._check_if_backend_compatible_with_current_configuration(backend)
             if self.runtime_config.attention_a2a.enabled:
-                self.runtime_config.attention_a2a.resolve_for_backend(backend)
+                resolve_attention_a2a_backend(self.runtime_config.attention_a2a, backend)
         self.attention_schedule = attention_schedule
         self.schedule_total_steps = torch.tensor(total_steps, dtype=torch.int)
         self.track_steps()
@@ -805,12 +833,10 @@ class DiTRuntimeState(RuntimeState):
         latents_height = self.input_config.height // vae_scale_factor
         latents_width = self.input_config.width // vae_scale_factor
 
-        if latents_height % num_sp_patches != 0:
-            if split_latents_by_rows:
-                raise ValueError("The height of the input is not divisible by the number of sequence parallel devices")
+        if not split_latents_by_rows:
             # The transformer shards the token sequence itself, so the row
-            # patches below are never read; leave them unset rather than
-            # describe a split that cannot exist.
+            # patches below are never read. Leave them unset rather than
+            # validate or describe a row split the caller never makes.
             self.num_pipeline_patch = self.parallel_config.pp_config.num_pipeline_patch
             self.pp_patches_height = None
             self.pp_patches_start_idx_local = None
@@ -819,6 +845,9 @@ class DiTRuntimeState(RuntimeState):
             self.pp_patches_token_start_end_idx_global = None
             self.pp_patches_token_num = None
             return
+
+        if latents_height % num_sp_patches != 0:
+            raise ValueError("The height of the input is not divisible by the number of sequence parallel devices")
 
         self.num_pipeline_patch = self.parallel_config.pp_config.num_pipeline_patch
         # Pipeline patches

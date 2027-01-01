@@ -104,7 +104,7 @@ def _write_audio(container, audio_stream, samples, audio_sample_rate: int, av_mo
 
 def encode_video(
     video: list[PIL.Image.Image] | list[np.ndarray] | np.ndarray | torch.Tensor | Iterator[torch.Tensor],
-    fps: int,
+    fps: float,
     output_path: str,
     *,
     audio: torch.Tensor | None = None,
@@ -148,7 +148,8 @@ def encode_video(
     _, height, width, _ = first_chunk.shape
 
     container = av.open(output_path, mode="w")
-    video_stream = container.add_stream(video_codec, rate=int(fps))
+    # A rational rate keeps fractional frame rates such as 12.5 or 0.5 exact.
+    video_stream = container.add_stream(video_codec, rate=Fraction(fps).limit_denominator(1001))
     video_stream.width = width
     video_stream.height = height
     video_stream.pix_fmt = pixel_format

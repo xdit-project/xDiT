@@ -5,6 +5,15 @@ import pytest
 from xfuser.config.args import FlexibleArgumentParser, xFuserArgs
 
 
+@pytest.fixture(autouse=True)
+def non_npu(monkeypatch):
+    """These pin the CUDA/ROCm/CPU value domain: on an effective NPU the sparse
+    flags are refused, which is covered by test_npu_value_domain.py."""
+    import xfuser.envs as envs
+
+    monkeypatch.setattr(envs, "_is_npu", lambda: False)
+
+
 def _from_cli(*argv):
     parsed = xFuserArgs.add_runner_args(FlexibleArgumentParser()).parse_args(["--model", "m", *argv])
     return xFuserArgs.from_cli_args(parsed)

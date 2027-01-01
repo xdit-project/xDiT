@@ -387,7 +387,9 @@ class ModelLoader:
         mode = select_effective_materialization_mode(config, world_size=world_size)
         requested_format, backend = select_runtime_quantization(
             config,
-            aiter_fp8_active=bool(config.use_fp8_gemms and _use_aiter_fp8_rdna4()),
+            aiter_fp8_active=bool(
+                config.use_fp8_gemms and (_use_aiter_fp8_rdna4() or self.backends.aiter_fp8_per_token())
+            ),
             cuda_active=_is_cuda(),
         )
         assert_offload_is_compatible_with_format(
@@ -491,8 +493,12 @@ class ModelLoader:
         """
         return component in self._blockwise_sources
 
-    def plan_eager_blockwise_fallback(self, prepared, targets, wrap_attrs):
-        """Return the component-level local fallback decision."""
+    def plan_eager_blockwise_fallback(self, prepared, targets, wrap_attrs, *, keeps_bf16_off_host):
+        """Return the component-level local fallback decision.
+
+        keeps_bf16_off_host (the adapter's) lets every rank of a multi-rank run fill its own
+        transformer.
+        """
 
         from .format_backends import plan_eager_blockwise_fallback
 
@@ -517,6 +523,7 @@ class ModelLoader:
                 and component_name in declaration.local_meta_transformers
             ),
             offload_requested=offload_requested,
+            keeps_bf16_off_host=keeps_bf16_off_host,
         )
 
     def mark_local_blockwise(self, component) -> None:

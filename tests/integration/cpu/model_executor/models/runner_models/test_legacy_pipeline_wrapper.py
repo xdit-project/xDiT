@@ -120,43 +120,48 @@ def _worker(rank, world_size, init_method, result_queue, *, degrees, use_paralle
                 return DiffusionOutput(images=images, pipe_args=input_args)
 
         cpu = torch.device("cpu")
-        with (
-            patch.object(parallel_state, "set_device"),
-            patch.object(base_pipeline, "get_device", lambda local_rank: cpu),
-            patch.object(torch.cuda, "Event", Mock()),
-            patch.object(torch.cuda, "synchronize", lambda: None),
-            torch.no_grad(),
-        ):
-            parallel_state.init_distributed_environment(
-                backend="gloo",
-                distributed_init_method=init_method,
-                local_rank=rank,
-                rank=rank,
-                world_size=world_size,
-            )
-            parallel_state.initialize_model_parallel(
-                backend="gloo",
-                data_parallel_degree=degrees["dp"],
-                sequence_parallel_degree=degrees["ulysses"],
-                ulysses_degree=degrees["ulysses"],
-                pipeline_parallel_degree=degrees["pp"],
-                use_parallel_vae=use_parallel_vae,
-            )
-            args = xFuserArgs(
-                model="test/model",
-                data_parallel_degree=degrees["dp"],
-                ulysses_degree=degrees["ulysses"],
-                pipefusion_parallel_degree=degrees["pp"],
-                use_parallel_vae=use_parallel_vae,
-                output_directory=str(os.path.dirname(init_method.removeprefix("file://"))),
-            )
-            runner = _Runner(args)
-            runner.initialize({})
+        saved_partition_ops = getattr(torch._inductor.config, "custom_should_partition_ops", None)
+        try:
+            with (
+                patch.object(parallel_state, "set_device"),
+                patch.object(base_pipeline, "get_device", lambda local_rank: cpu),
+                patch.object(torch.cuda, "Event", Mock()),
+                patch.object(torch.cuda, "synchronize", lambda: None),
+                torch.no_grad(),
+            ):
+                parallel_state.init_distributed_environment(
+                    backend="gloo",
+                    distributed_init_method=init_method,
+                    local_rank=rank,
+                    rank=rank,
+                    world_size=world_size,
+                )
+                parallel_state.initialize_model_parallel(
+                    backend="gloo",
+                    data_parallel_degree=degrees["dp"],
+                    sequence_parallel_degree=degrees["ulysses"],
+                    ulysses_degree=degrees["ulysses"],
+                    pipeline_parallel_degree=degrees["pp"],
+                    use_parallel_vae=use_parallel_vae,
+                )
+                args = xFuserArgs(
+                    model="test/model",
+                    data_parallel_degree=degrees["dp"],
+                    ulysses_degree=degrees["ulysses"],
+                    pipefusion_parallel_degree=degrees["pp"],
+                    use_parallel_vae=use_parallel_vae,
+                    output_directory=str(os.path.dirname(init_method.removeprefix("file://"))),
+                )
+                runner = _Runner(args)
+                runner.initialize({})
 
-            # A finite elapsed time keeps run()'s timing log formattable.
-            torch.cuda.Event.return_value.elapsed_time.return_value = 1.0
-            input_args = {"prompt": list(_PROMPTS), "dataset_path": None, "height": 64, "width": 64}
-            output, _ = runner.run(input_args)
+                # A finite elapsed time keeps run()'s timing log formattable.
+                torch.cuda.Event.return_value.elapsed_time.return_value = 1.0
+                input_args = {"prompt": list(_PROMPTS), "dataset_path": None, "height": 64, "width": 64}
+                output, _ = runner.run(input_args)
+        finally:
+            if saved_partition_ops is not None:
+                torch._inductor.config.custom_should_partition_ops = list(saved_partition_ops)
 
         # Plain arrays: tensors would be shared through memory this process frees on exit.
         images = None if output is None else [image.numpy() for image in output.images]

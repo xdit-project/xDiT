@@ -20,9 +20,10 @@ from xfuser.model_executor.models.runner_models.base_model import (
 )
 from xfuser import xFuserArgs
 from xfuser.core.attention.spec import AttentionBackendType
-from xfuser.core.distributed import get_runtime_state
+from xfuser.core.distributed import get_runtime_state, get_ulysses_parallel_world_size
 from xfuser.core.utils.runner_utils import log
 from xfuser.envs import PACKAGES_CHECKER
+from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.models.runner_models.loading.contracts import (
     LoadSupport,
     STANDARD_LOAD_ROUTES,
@@ -101,6 +102,13 @@ class _SingleFrameVAEMixin:
         self._vae_manager.fold_single_frame_convs(self._decoding_vaes(), (QwenImageCausalConv3d,))
         super()._enable_options()
 
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformer."""
+        return True
+
+    def _vae_decoder_compile_options(self) -> dict:
+        return {"nhwc_convs": True}
+
 
 @register_model("Qwen/Qwen-Image-Edit-2511")
 @register_model("Qwen/Qwen-Image-Edit-2509")
@@ -111,6 +119,7 @@ class _SingleFrameVAEMixin:
 class xFuserQwenImageEditModel(_SingleFrameVAEMixin, xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 24
+    SHORT_CUDAGRAPH_CAPTURE = True
 
     min_diffusers_version = "0.37.0"
 
@@ -293,6 +302,7 @@ class xFuserQwenImageEditModel(_SingleFrameVAEMixin, xFuserModel):
 class xFuserQwenImageModel(_SingleFrameVAEMixin, xFuserModel):
     # From the registered checkpoint's transformer config.
     attention_heads = 24
+    SHORT_CUDAGRAPH_CAPTURE = True
 
     min_diffusers_version = "0.37.0"
 
@@ -468,8 +478,17 @@ class xFuserQwenImage21Model(xFuserModel):
 
     def _validate_config(self, config: xFuserArgs) -> None:
         super()._validate_config(config)
-        if config.use_parallel_vae and not config.enable_tiling:
-            raise ValueError("Qwen-Image-2.1 parallel VAE distributes whole decode tiles; add --enable_tiling.")
+        # group and sequential offload send the sharded impl back to DistVAE, which cannot shard this VAE
+        leaf_offload = config.enable_group_cpu_offload or config.enable_sequential_cpu_offload
+        sharded = getattr(config, "parallel_vae_impl", "distvae") == "sharded" and not leaf_offload
+        if config.use_parallel_vae and not config.enable_tiling and not sharded:
+            raise ValueError(
+                "Qwen-Image-2.1 parallel VAE distributes whole decode tiles; add --enable_tiling, or use "
+                "--parallel_vae_impl sharded (not with group or sequential CPU offload)."
+            )
+
+    def _decodes_vae_sharded_on_one_rank(self) -> bool:
+        return True
 
     def _fuses_projections(self) -> bool:
         # RDNA4 is not measured.
@@ -536,6 +555,9 @@ class xFuserQwenImage21Model(xFuserModel):
         for block in blocks:
             block.attn.set_processor(xFuserQwenImage21AttnProcessor())
         log(f"Qwen-Image-2.1: decode attention uses {get_runtime_state().attention_backend.name}.")
+        if usp_sdma.selected() and get_ulysses_parallel_world_size() > 1:
+            # Said here: the exchange is inside the compiled blocks, where Dynamo can drop a logging call.
+            usp_sdma.warn_fallback("Qwen-Image-2.1 does its own Ulysses exchange, which SDMA does not cover")
         if not self.config.use_torch_compile:
             log("Qwen-Image-2.1: block-causal prefill uses per-segment SDPA.")
 
@@ -550,8 +572,12 @@ class xFuserQwenImage21Model(xFuserModel):
         for block in blocks:
             block.attn.set_processor(xFuserQwenImage21FlexAttnProcessor())
         log(f"Qwen-Image-2.1: block-causal prefill uses flex_attention on {len(blocks)} blocks.")
-        self.pipe.vae.decoder.compile(mode=self._get_compile_mode(), dynamic=self._get_compile_dynamic())
-        log("Qwen-Image-2.1: torch.compile enabled for the VAE decoder.")
+        from xfuser.model_executor.layers.vae_sharded import decode as vae_sharded
+
+        # the sharded decode runs its own kernels and collectives inside the decoder's modules
+        if not vae_sharded.installed(self.pipe.vae):
+            self.pipe.vae.decoder.compile(mode=self._get_compile_mode(), dynamic=self._get_compile_dynamic())
+            log("Qwen-Image-2.1: torch.compile enabled for the VAE decoder.")
         super()._compile_model(input_args)
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:

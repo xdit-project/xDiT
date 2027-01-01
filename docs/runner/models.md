@@ -96,71 +96,72 @@ Text-encoder TP is separate; see the **Text TP** column.
 [GEMM formats](quantization.md) apply to declared linear-layer targets,
 not the entire model. Text FP8 is a separate opt-in for supported encoders.
 [VAE tiling and slicing](../methods/parallel_vae.md) are independent memory controls.
+Tiny VAE lists the codec available with [`--use_tiny_vae`](cli.md).
 
-| Model | FP8 | FP4 | FP6 | A6W4 | INT8 | Text FP8 | Tiling | Slicing |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [CausalWan](#model-causalwan) | — | — | — | — | — | — | ✓ | ✓ |
-| [Chroma1-HD](#model-chroma1-hd) | — | — | — | — | — | — | — | — |
-| [Cosmos3-Nano](#model-cosmos3-nano) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
-| [Cosmos3-Super](#model-cosmos3-super) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
-| [FastH3](#model-fasth3) | ✓ | ✓ | — | — | — | — | — | — |
-| [FastH3-Dense](#model-fasth3-dense) | ✓ | ✓ | — | — | — | — | — | — |
-| [FastVideo/FastVideo-FastH3-8-Step-V2](#model-fastvideo-fastvideo-fasth3-8-step-v2) | ✓ | ✓ | — | — | — | — | — | — |
-| [flux-3-image-klein](#model-flux-3-image-klein) | ✓ | — | ✓ | — | — | — | ✓ | ✓ |
-| [flux-3-image-klein-base](#model-flux-3-image-klein-base) | ✓ | — | ✓ | — | — | — | ✓ | ✓ |
-| [FLUX.1-dev](#model-flux-1-dev) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
-| [FLUX.1-Kontext-dev](#model-flux-1-kontext-dev) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
-| [FLUX.2-dev](#model-flux-2-dev) | ✓ | ✓ | — | — | — | ✓ | ✓ | ✓ |
-| [FLUX.2-klein-4B](#model-flux-2-klein-4b) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
-| [FLUX.2-klein-9B](#model-flux-2-klein-9b) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
-| [HunyuanVideo](#model-hunyuanvideo) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
-| [Hunyuanvideo-1.5](#model-hunyuanvideo-1-5) | ✓ | — | — | — | — | — | ✓ | ✓ |
-| [Hunyuanvideo-1.5-Distilled](#model-hunyuanvideo-1-5-distilled) | ✓ | — | — | — | — | — | ✓ | ✓ |
-| [Hunyuanvideo-1.5-Sparse](#model-hunyuanvideo-1-5-sparse) | — | — | — | — | — | — | ✓ | ✓ |
-| [Ideogram-4](#model-ideogram-4) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
-| [Ideogram-4.6](#model-ideogram-4-6) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
-| [Kandinsky-6.0-Pro](#model-kandinsky-6-0-pro) | — | — | — | — | — | — | ✓ | ✓ |
-| [Kandinsky-6.0-Pro-distill](#model-kandinsky-6-0-pro-distill) | — | — | — | — | — | — | ✓ | ✓ |
-| [Kandinsky-S2V-1.0-Lite](#model-kandinsky-s2v-1-0-lite) | — | — | — | — | — | — | ✓ | — |
-| [Kandinsky-S2V-1.0-Lite-distill](#model-kandinsky-s2v-1-0-lite-distill) | — | — | — | — | — | — | ✓ | — |
-| [Kandinsky-S2V-1.0-Pro](#model-kandinsky-s2v-1-0-pro) | — | — | — | — | — | — | ✓ | — |
-| [Kandinsky-S2V-1.0-Pro-distill](#model-kandinsky-s2v-1-0-pro-distill) | — | — | — | — | — | — | ✓ | — |
-| [Krea-2-Raw](#model-krea-2-raw) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
-| [Krea-2-Turbo](#model-krea-2-turbo) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
-| [LingBot-Video-Dense](#model-lingbot-video-dense) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
-| [LingBot-Video-MoE](#model-lingbot-video-moe) | ✓ | ✓ | — | — | — | — | ✓ | ✓ |
-| [LTX-2](#model-ltx-2) | ✓ | — | — | — | — | — | ✓ | ✓ |
-| [LTX-2.3](#model-ltx-2-3) | — | — | — | — | — | — | ✓ | ✓ |
-| [LTX-2.5](#model-ltx-2-5) | ✓ | ✓ | — | — | — | — | ✓ | — |
-| [LTX-2.5-full](#model-ltx-2-5-full) | ✓ | ✓ | — | — | — | — | ✓ | — |
-| [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | — | — | — | — | — | — | ✓ | ✓ |
-| [Lumina2](#model-lumina2) | — | — | — | — | — | — | ✓ | ✓ |
-| [MAGI-2-preview](#model-magi-2-preview) | — | — | — | — | — | — | — | — |
-| [MAGI-2-preview-1080p](#model-magi-2-preview-1080p) | — | — | — | — | — | — | — | — |
-| [MiniMax-H3](#model-minimax-h3) | ✓ | ✓ | — | — | — | — | — | — |
-| [MiniMax-H3-Image](#model-minimax-h3-image) | ✓ | — | — | — | — | — | — | — |
-| [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | ✓ | ✓ | — | — | — | — | — | — |
-| [MiniMax-H3-Turbo](#model-minimax-h3-turbo) | ✓ | ✓ | — | — | — | — | — | — |
-| [MOSS-Image](#model-moss-image) | — | — | — | — | — | — | ✓ | ✓ |
-| [Prism](#model-prism) | — | — | — | — | — | — | ✓ | — |
-| [Qwen-Image](#model-qwen-image) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
-| [Qwen-Image-2.1](#model-qwen-image-2-1) | ✓ | — | — | — | — | — | ✓ | ✓ |
-| [Qwen-Image-2.1-Turbo](#model-qwen-image-2-1-turbo) | ✓ | — | — | — | — | — | ✓ | ✓ |
-| [Qwen-Image-Edit](#model-qwen-image-edit) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
-| [SD3.5](#model-sd3-5) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
-| [SkyReels-V2-I2V-14B](#model-skyreels-v2-i2v-14b) | — | — | — | — | — | — | ✓ | ✓ |
-| [SkyReels-V2-T2V-14B](#model-skyreels-v2-t2v-14b) | — | — | — | — | — | — | ✓ | ✓ |
-| [VDN-H3](#model-vdn-h3) | ✓ | — | — | — | — | — | — | — |
-| [Wan2.1-I2V](#model-wan2-1-i2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
-| [Wan2.1-T2V](#model-wan2-1-t2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
-| [Wan2.1-T2V-1.3B](#model-wan2-1-t2v-1-3b) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
-| [Wan2.1-VACE-14B](#model-wan2-1-vace-14b) | ✓ | — | — | — | — | ✓ | ✓ | ✓ |
-| [Wan2.2-Distilled-I2V](#model-wan2-2-distilled-i2v) | ✓ | ✓ | ✓ | — | — | ✓ | ✓ | ✓ |
-| [Wan2.2-I2V](#model-wan2-2-i2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
-| [Wan2.2-T2V](#model-wan2-2-t2v) | ✓ | ✓ | ✓ | ✓ | ROCm gfx950 | ✓ | ✓ | ✓ |
-| [Wan2.2-TI2V](#model-wan2-2-ti2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
-| [Z-Image](#model-z-image) | ✓ | — | — | — | CUDA | ✓ | ✓ | ✓ |
-| [Z-Image-Turbo](#model-z-image-turbo) | ✓ | — | — | — | CUDA | ✓ | ✓ | ✓ |
+| Model | FP8 | FP4 | FP6 | A6W4 | INT8 | Text FP8 | Tiling | Slicing | Tiny VAE |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [CausalWan](#model-causalwan) | — | — | — | — | — | — | ✓ | ✓ | `taew2_1` |
+| [Chroma1-HD](#model-chroma1-hd) | — | — | — | — | — | — | — | — | `taef1` |
+| [Cosmos3-Nano](#model-cosmos3-nano) | ✓ | ✓ | — | — | — | — | ✓ | ✓ | `taew2_2` |
+| [Cosmos3-Super](#model-cosmos3-super) | ✓ | ✓ | — | — | — | — | ✓ | ✓ | `taew2_2` |
+| [FastH3](#model-fasth3) | ✓ | ✓ | — | — | — | — | — | — | `taeh3` |
+| [FastH3-Dense](#model-fasth3-dense) | ✓ | ✓ | — | — | — | — | — | — | `taeh3` |
+| [FastVideo/FastVideo-FastH3-8-Step-V2](#model-fastvideo-fastvideo-fasth3-8-step-v2) | ✓ | ✓ | — | — | — | — | — | — | `taeh3` |
+| [flux-3-image-klein](#model-flux-3-image-klein) | ✓ | — | ✓ | — | — | — | ✓ | ✓ | `taef2` |
+| [flux-3-image-klein-base](#model-flux-3-image-klein-base) | ✓ | — | ✓ | — | — | — | ✓ | ✓ | `taef2` |
+| [FLUX.1-dev](#model-flux-1-dev) | ✓ | — | — | — | — | ✓ | ✓ | ✓ | `taef1` |
+| [FLUX.1-Kontext-dev](#model-flux-1-kontext-dev) | ✓ | — | — | — | — | ✓ | ✓ | ✓ | `taef1` |
+| [FLUX.2-dev](#model-flux-2-dev) | ✓ | ✓ | — | — | — | ✓ | ✓ | ✓ | `taef2` |
+| [FLUX.2-klein-4B](#model-flux-2-klein-4b) | ✓ | — | — | — | — | ✓ | ✓ | ✓ | `taef2` |
+| [FLUX.2-klein-9B](#model-flux-2-klein-9b) | ✓ | — | — | — | — | ✓ | ✓ | ✓ | `taef2` |
+| [HunyuanVideo](#model-hunyuanvideo) | ✓ | — | — | — | — | ✓ | ✓ | ✓ | `taehv` |
+| [Hunyuanvideo-1.5](#model-hunyuanvideo-1-5) | ✓ | — | — | — | — | — | ✓ | ✓ | `taehv1_5` |
+| [Hunyuanvideo-1.5-Distilled](#model-hunyuanvideo-1-5-distilled) | ✓ | — | — | — | — | — | ✓ | ✓ | `taehv1_5` |
+| [Hunyuanvideo-1.5-Sparse](#model-hunyuanvideo-1-5-sparse) | — | — | — | — | — | — | ✓ | ✓ | `taehv1_5` |
+| [Ideogram-4](#model-ideogram-4) | ✓ | ✓ | — | — | — | — | ✓ | ✓ | — |
+| [Ideogram-4.6](#model-ideogram-4-6) | ✓ | ✓ | — | — | — | — | ✓ | ✓ | — |
+| [Kandinsky-6.0-Pro](#model-kandinsky-6-0-pro) | — | — | — | — | — | — | ✓ | ✓ | `taehv` |
+| [Kandinsky-6.0-Pro-distill](#model-kandinsky-6-0-pro-distill) | — | — | — | — | — | — | ✓ | ✓ | `taehv` |
+| [Kandinsky-S2V-1.0-Lite](#model-kandinsky-s2v-1-0-lite) | — | — | — | — | — | — | ✓ | — | — |
+| [Kandinsky-S2V-1.0-Lite-distill](#model-kandinsky-s2v-1-0-lite-distill) | — | — | — | — | — | — | ✓ | — | — |
+| [Kandinsky-S2V-1.0-Pro](#model-kandinsky-s2v-1-0-pro) | — | — | — | — | — | — | ✓ | — | — |
+| [Kandinsky-S2V-1.0-Pro-distill](#model-kandinsky-s2v-1-0-pro-distill) | — | — | — | — | — | — | ✓ | — | — |
+| [Krea-2-Raw](#model-krea-2-raw) | ✓ | ✓ | — | — | — | — | ✓ | ✓ | `taew2_1` |
+| [Krea-2-Turbo](#model-krea-2-turbo) | ✓ | ✓ | — | — | — | — | ✓ | ✓ | `taew2_1` |
+| [LingBot-Video-Dense](#model-lingbot-video-dense) | ✓ | ✓ | — | — | — | — | ✓ | ✓ | `taew2_1` |
+| [LingBot-Video-MoE](#model-lingbot-video-moe) | ✓ | ✓ | — | — | — | — | ✓ | ✓ | `taew2_1` |
+| [LTX-2](#model-ltx-2) | ✓ | — | — | — | — | — | ✓ | ✓ | — |
+| [LTX-2.3](#model-ltx-2-3) | — | — | — | — | — | — | ✓ | ✓ | — |
+| [LTX-2.5](#model-ltx-2-5) | ✓ | ✓ | — | — | — | — | ✓ | — | — |
+| [LTX-2.5-full](#model-ltx-2-5-full) | ✓ | ✓ | — | — | — | — | ✓ | — | — |
+| [LTX-Video-0.9.7-dev](#model-ltx-video-0-9-7-dev) | — | — | — | — | — | — | ✓ | ✓ | — |
+| [Lumina2](#model-lumina2) | — | — | — | — | — | — | ✓ | ✓ | `taef1` |
+| [MAGI-2-preview](#model-magi-2-preview) | — | — | — | — | — | — | — | — | — |
+| [MAGI-2-preview-1080p](#model-magi-2-preview-1080p) | — | — | — | — | — | — | — | — | — |
+| [MiniMax-H3](#model-minimax-h3) | ✓ | ✓ | — | — | — | — | — | — | `taeh3` |
+| [MiniMax-H3-Image](#model-minimax-h3-image) | ✓ | — | — | — | — | — | — | — | — |
+| [MiniMax-H3-Ref2VA](#model-minimax-h3-ref2va) | ✓ | ✓ | — | — | — | — | — | — | `taeh3` |
+| [MiniMax-H3-Turbo](#model-minimax-h3-turbo) | ✓ | ✓ | — | — | — | — | — | — | `taeh3` |
+| [MOSS-Image](#model-moss-image) | — | — | — | — | — | — | ✓ | ✓ | `taef2` |
+| [Prism](#model-prism) | — | — | — | — | — | — | ✓ | — | `taew2_1` |
+| [Qwen-Image](#model-qwen-image) | ✓ | — | — | — | — | ✓ | ✓ | ✓ | `taew2_1` |
+| [Qwen-Image-2.1](#model-qwen-image-2-1) | ✓ | — | — | — | — | — | ✓ | ✓ | `taeqi2_1` |
+| [Qwen-Image-2.1-Turbo](#model-qwen-image-2-1-turbo) | ✓ | — | — | — | — | — | ✓ | ✓ | `taeqi2_1` |
+| [Qwen-Image-Edit](#model-qwen-image-edit) | ✓ | — | — | — | — | ✓ | ✓ | ✓ | `taew2_1` |
+| [SD3.5](#model-sd3-5) | ✓ | — | — | — | — | ✓ | ✓ | ✓ | `taesd3` |
+| [SkyReels-V2-I2V-14B](#model-skyreels-v2-i2v-14b) | — | — | — | — | — | — | ✓ | ✓ | `taew2_1` |
+| [SkyReels-V2-T2V-14B](#model-skyreels-v2-t2v-14b) | — | — | — | — | — | — | ✓ | ✓ | `taew2_1` |
+| [VDN-H3](#model-vdn-h3) | ✓ | — | — | — | — | — | — | — | `taeh3` |
+| [Wan2.1-I2V](#model-wan2-1-i2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | `taew2_1` |
+| [Wan2.1-T2V](#model-wan2-1-t2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | `taew2_1` |
+| [Wan2.1-T2V-1.3B](#model-wan2-1-t2v-1-3b) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | `taew2_1` |
+| [Wan2.1-VACE-14B](#model-wan2-1-vace-14b) | ✓ | — | — | — | — | ✓ | ✓ | ✓ | `taew2_1` |
+| [Wan2.2-Distilled-I2V](#model-wan2-2-distilled-i2v) | ✓ | ✓ | ✓ | — | — | ✓ | ✓ | ✓ | `taew2_1` |
+| [Wan2.2-I2V](#model-wan2-2-i2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | `taew2_1` |
+| [Wan2.2-T2V](#model-wan2-2-t2v) | ✓ | ✓ | ✓ | ✓ | ROCm gfx950 | ✓ | ✓ | ✓ | `taew2_1` |
+| [Wan2.2-TI2V](#model-wan2-2-ti2v) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | `taew2_2` |
+| [Z-Image](#model-z-image) | ✓ | — | — | — | CUDA | ✓ | ✓ | ✓ | `taef1` |
+| [Z-Image-Turbo](#model-z-image-turbo) | ✓ | — | — | — | CUDA | ✓ | ✓ | ✓ | `taef1` |
 
 ## Communication, caching, and adapters
 

@@ -132,6 +132,16 @@ def test_fast_attention_core_loads_without_model_executor():
     assert "xfuser.model_executor" not in report["runtime_modules"]
 
 
+def test_runner_models_load_without_tiny_vae():
+    _run(
+        """
+        import xfuser.model_executor.models.runner_models.base_model
+        assert "xfuser.model_executor.models.runner_models.loading.tiny_vae" not in sys.modules
+        report()
+        """
+    )
+
+
 def test_runner_import_does_not_populate_distributed_environment():
     result = subprocess.run(
         [

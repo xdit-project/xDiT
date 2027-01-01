@@ -52,6 +52,7 @@ class xFuserSkyReelsV2Model(xFuserModel):
     )
     settings = ModelSettings(
         model_output_type="video",
+        tiny_vae="taew2_1",
         mod_value=16,  # vae_scale_factor_spatial (8) * patch_size (2)
         resolution_divisor=16,
         fps=24,
@@ -127,6 +128,7 @@ class xFuserSkyReelsV2T2VModel(xFuserSkyReelsV2Model):
         return SkyReelsV2Pipeline.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             transformer=transformer,
             quantization_config=te_quant,
             **te_kwargs,
@@ -171,6 +173,7 @@ class xFuserSkyReelsV2I2VModel(xFuserSkyReelsV2Model):
         return SkyReelsV2ImageToVideoPipeline.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             transformer=transformer,
             quantization_config=te_quant,
             **te_kwargs,

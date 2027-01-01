@@ -49,6 +49,7 @@ class xFuserLumina2Model(xFuserModel):
     )
     settings = ModelSettings(
         model_name="Alpha-VLLM/Lumina-Image-2.0",
+        tiny_vae="taef1",
         output_name="lumina_image_2_0",
         model_output_type="image",
     )
@@ -63,6 +64,7 @@ class xFuserLumina2Model(xFuserModel):
             engine_config=self.engine_config,
             torch_dtype=torch.bfloat16,
             cache_dir=self.config.download_dir,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
         )
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:

@@ -48,6 +48,29 @@ def test_left_out_values_keep_the_flag_defaults():
     assert to_runner_args(DeploymentConfig(model="test/model")) == _flags(["--model", "test/model"])
 
 
+@pytest.mark.parametrize(
+    ("runtime", "flags", "values"),
+    [
+        ({}, [], (False, None)),
+        ({"use_tiny_vae": False}, [], (False, None)),
+        (
+            {"use_tiny_vae": True, "tiny_vae_variant": "super"},
+            ["--use_tiny_vae", "--tiny_vae_variant=super"],
+            (True, "super"),
+        ),
+    ],
+)
+def test_tiny_vae_deployment_fields_match_the_runner_flags(runtime, flags, values):
+    config = load_config({"model": "m", "runtime": runtime})
+    expected = ["--model", "m", *flags]
+
+    assert to_argv(config) == expected
+    args = to_runner_args(config)
+    assert args == _flags(expected)
+    runner = xFuserArgs.from_runner_args(args)
+    assert (runner.use_tiny_vae, runner.tiny_vae_variant) == values
+
+
 def test_every_lowered_option_names_a_runner_flag():
     destinations = {action.dest for action in runner_parser()._actions if action.option_strings}
     for section in LOWERED_SECTIONS:

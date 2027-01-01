@@ -47,6 +47,7 @@ class _Kandinsky6Model(xFuserModel):
         fps=24,
         # VAE stride 8 times the 2x2 patch.
         resolution_divisor=16,
+        tiny_vae="taehv",
         # The block lists --use_torch_compile compiles one by one. No dtype: the timestep
         # embeddings and modulation layers stay in float32, as diffusers loads them.
         fsdp_strategy={
@@ -76,6 +77,7 @@ class _Kandinsky6Model(xFuserModel):
             self.settings.model_name,
             transformer=transformer,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             **self.loader.checkpoint_request().from_pretrained_kwargs(),
         )
 

@@ -754,6 +754,7 @@ def test_hunyuanvideo_15_prepares_its_decoder_for_dynamo():
     attention = hunyuanvideo15_vae.HunyuanVideo15AttnBlock(8)
     vae = SimpleNamespace(decoder=nn.Sequential(upsample, attention))
     runner = object.__new__(xFuserHunyuanvideo15Model)
+    runner.config = SimpleNamespace(use_tiny_vae=False)
     runner._vae_manager = manager = mock.Mock()
     runner._decoding_vaes = lambda: [vae]
 

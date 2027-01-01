@@ -67,6 +67,7 @@ class xFuserFluxModel(xFuserModel):
     )
     settings = ModelSettings(
         model_name="black-forest-labs/FLUX.1-dev",
+        tiny_vae="taef1",
         output_name="flux_1_dev",
         model_output_type="image",
         fp8_gemm_module_list=[
@@ -132,6 +133,7 @@ class xFuserFluxModel(xFuserModel):
             pipe = xFuserFluxPipeline.from_pretrained(
                 pretrained_model_name_or_path=self.settings.model_name,
                 torch_dtype=dtype,
+                **self._tiny_vae_kwargs(dtype=dtype),
                 engine_config=self.engine_config,
                 **pipeline_kwargs,
             )
@@ -148,6 +150,7 @@ class xFuserFluxModel(xFuserModel):
             pipe = FluxPipeline.from_pretrained(
                 pretrained_model_name_or_path=self.settings.model_name,
                 torch_dtype=torch.bfloat16,
+                **self._tiny_vae_kwargs(dtype=torch.bfloat16),
                 transformer=transformer,
                 quantization_config=te_quant,
                 **te_kwargs,
@@ -224,6 +227,7 @@ class xFuserFluxKontextModel(xFuserModel):
     settings = ModelSettings(
         model_name="black-forest-labs/FLUX.1-Kontext-dev",
         output_name="flux_1_kontext_dev",
+        tiny_vae="taef1",
         model_output_type="image",
         mod_value=16,
         fp8_gemm_module_list=[
@@ -276,6 +280,7 @@ class xFuserFluxKontextModel(xFuserModel):
         pipe = FluxKontextPipeline.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             transformer=transformer,
             quantization_config=te_quant,
             **te_kwargs,
@@ -374,6 +379,7 @@ class xFuserFlux2Model(xFuserModel):
     )
     settings = ModelSettings(
         model_name="black-forest-labs/FLUX.2-dev",
+        tiny_vae="taef2",
         output_name="flux_2_dev",
         model_output_type="image",
         mod_value=16,
@@ -454,6 +460,7 @@ class xFuserFlux2Model(xFuserModel):
             pipe = xFuserFlux2Pipeline.from_pretrained(
                 pretrained_model_name_or_path=self.settings.model_name,
                 torch_dtype=dtype,
+                **self._tiny_vae_kwargs(dtype=dtype),
                 engine_config=self.engine_config,
                 **pipeline_kwargs,
             )
@@ -470,6 +477,7 @@ class xFuserFlux2Model(xFuserModel):
             pipe = Flux2Pipeline.from_pretrained(
                 pretrained_model_name_or_path=self.settings.model_name,
                 torch_dtype=torch.bfloat16,
+                **self._tiny_vae_kwargs(dtype=torch.bfloat16),
                 transformer=transformer,
                 quantization_config=te_quant,
                 **te_kwargs,
@@ -549,6 +557,7 @@ class xFuserFlux2Klein9BModel(xFuserModel):
     )
     settings = ModelSettings(
         model_name="black-forest-labs/FLUX.2-klein-9B",
+        tiny_vae="taef2",
         output_name="flux_2_klein_9b",
         model_output_type="image",
         mod_value=16,
@@ -621,6 +630,7 @@ class xFuserFlux2Klein9BModel(xFuserModel):
             pipe = xFuserFlux2KleinPipeline.from_pretrained(
                 pretrained_model_name_or_path=self.settings.model_name,
                 torch_dtype=dtype,
+                **self._tiny_vae_kwargs(dtype=dtype),
                 engine_config=self.engine_config,
                 **pipeline_kwargs,
             )
@@ -637,6 +647,7 @@ class xFuserFlux2Klein9BModel(xFuserModel):
             pipe = Flux2KleinPipeline.from_pretrained(
                 pretrained_model_name_or_path=self.settings.model_name,
                 torch_dtype=torch.bfloat16,
+                **self._tiny_vae_kwargs(dtype=torch.bfloat16),
                 transformer=transformer,
                 quantization_config=te_quant,
                 **te_kwargs,
@@ -691,6 +702,7 @@ class xFuserFlux2Klein4BModel(xFuserFlux2Klein9BModel):
 
     settings = ModelSettings(
         model_name="black-forest-labs/FLUX.2-klein-4B",
+        tiny_vae="taef2",
         output_name="flux_2_klein_4b",
         model_output_type="image",
         mod_value=16,

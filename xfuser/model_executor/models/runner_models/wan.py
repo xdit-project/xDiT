@@ -277,6 +277,7 @@ class xFuserWan21I2VModel(xFuserWanModel):
     settings = ModelSettings(
         model_name="Wan-AI/Wan2.1-I2V-14B-720P-Diffusers",
         output_name="wan2.1_i2v",
+        tiny_vae="taew2_1",
         model_output_type="video",
         mod_value=16,  # vae_scale_factor_spatial * patch_size[1] = 8
         fps=16,
@@ -334,6 +335,7 @@ class xFuserWan21I2VModel(xFuserWanModel):
         pipe = xFuserWanImageToVideoPipeline.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             transformer=transformer,
             quantization_config=te_quant,
             **te_kwargs,
@@ -508,6 +510,7 @@ class xFuserWan22I2VModel(xFuserWan21I2VModel):
         pipe = xFuserWanImageToVideoPipeline.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             transformer=transformer,
             transformer_2=transformer_2,
             quantization_config=te_quant,
@@ -647,6 +650,7 @@ class xFuserWan22DistilledI2VModel(xFuserWan22I2VModel):
         pipe = xFuserWanImageToVideoPipeline.from_pretrained(
             pretrained_model_name_or_path=self._BASE_MODEL,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             transformer=transformer,
             transformer_2=transformer_2,
             boundary_ratio=self._BOUNDARY_RATIO,
@@ -747,6 +751,7 @@ class xFuserWan21T2VModel(xFuserWanModel):
         fps=16,
         model_output_type="video",
         model_name="Wan-AI/Wan2.1-T2V-14B-Diffusers",
+        tiny_vae="taew2_1",
         output_name="wan2.1_t2v",
         fp8_gemm_module_list=["transformer.blocks"],
         fp8_text_encoder_module_list=["text_encoder.encoder.block"],
@@ -803,6 +808,7 @@ class xFuserWan21T2VModel(xFuserWanModel):
         pipe = WanPipeline.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             transformer=transformer,
             quantization_config=te_quant,
             **te_kwargs,
@@ -957,6 +963,7 @@ class xFuserWan22T2VModel(xFuserWan21T2VModel):
         pipe = WanPipeline.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             transformer=transformer,
             transformer_2=transformer_2,
             quantization_config=te_quant,
@@ -1038,6 +1045,7 @@ class xFuserWan22TI2VModel(xFuserWan21T2VModel):
         fps=24,
         model_output_type="video",
         model_name="Wan-AI/Wan2.2-TI2V-5B-Diffusers",
+        tiny_vae="taew2_2",
         output_name="wan2.2_ti2v",
         fp8_gemm_module_list=["transformer.blocks"],
         fp8_text_encoder_module_list=["text_encoder.encoder.block"],
@@ -1085,6 +1093,7 @@ class xFuserWan22TI2VModel(xFuserWan21T2VModel):
         pipe = pipe_class.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             transformer=transformer,
             quantization_config=te_quant,
             **te_kwargs,
@@ -1184,6 +1193,7 @@ class xFuserWan21VACEModel(xFuserWanModel):
         fps=16,
         model_output_type="video",
         fp8_gemm_module_list=["transformer.blocks", "transformer.vace_blocks"],
+        tiny_vae="taew2_1",
         fp8_text_encoder_module_list=["text_encoder.encoder.block"],
         fsdp_strategy={
             "transformer": {
@@ -1227,6 +1237,7 @@ class xFuserWan21VACEModel(xFuserWanModel):
         pipe = WanVACEPipeline.from_pretrained(
             pretrained_model_name_or_path=self.settings.model_name,
             torch_dtype=torch.bfloat16,
+            **self._tiny_vae_kwargs(dtype=torch.bfloat16),
             transformer=transformer,
             quantization_config=te_quant,
             **te_kwargs,

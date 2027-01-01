@@ -88,6 +88,7 @@ class _Flux3Model(xFuserModel):
     )
     # Shared by both checkpoints, which add their model and output names with replace().
     settings = ModelSettings(
+        tiny_vae="taef2",
         model_output_type="image",
         mod_value=16,
         fp8_gemm_module_list=[
@@ -153,7 +154,11 @@ class _Flux3Model(xFuserModel):
         # The VAE runs in bf16 by default, as the transformer does: its decode of a 1024x1024
         # image is 53.4 dB PSNR from the fp32 one. --vae_dtype fp32 is BFL's reference and the
         # diffusers FLUX.3 docs' choice.
-        pipe.load_components(names=["vae"], dtype=self.config.vae_dtype or torch.bfloat16)
+        vae_dtype = self.config.vae_dtype or torch.bfloat16
+        if self.config.use_tiny_vae:
+            pipe.update_components(**self._tiny_vae_kwargs(dtype=vae_dtype))
+        else:
+            pipe.load_components(names=["vae"], dtype=vae_dtype)
         return pipe
 
     def _post_load_and_state_initialization(self, input_args: dict) -> None:

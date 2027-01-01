@@ -5,11 +5,15 @@ uses new ranks (``fresh_ranks=True``). The other tests also run on the rank pool
 """
 
 import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
 import time
 
 import pytest
 
-from _spawn import spawn_accelerator_ranks
+from _spawn import _require_devices, spawn_accelerator_ranks
 
 
 def _fail_on_rank_1(rank, world_size, init_method):
@@ -130,4 +134,113 @@ def test_a_rank_stopped_while_it_starts_is_reported_without_stacks(tmp_path):
     assert "stopped ranks [0]" in message
     assert "ranks [0] were starting or shutting down and wrote no stacks" in message
     assert "stacks of ranks" not in message
-    assert "exit codes: [-10]" in message
+    if hasattr(signal, "SIGUSR1"):
+        assert f"exit codes: [{-int(signal.SIGUSR1)}]" in message
+
+
+def _succeed_then_exit_zero_on_sigterm(rank, world_size, init_method):
+    import threading
+
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    # Keep the process alive after the worker returns normally so it hits the timeout.
+    threading.Thread(target=time.sleep, args=(600,)).start()
+
+
+def test_a_succeeded_rank_that_exits_zero_on_sigterm_still_fails(tmp_path):
+    with pytest.raises(pytest.fail.Exception) as failure:
+        spawn_accelerator_ranks(_succeed_then_exit_zero_on_sigterm, tmp_path, world_size=1, timeout=5, fresh_ranks=True)
+
+    message = str(failure.value)
+    assert "ranks [0]" in message
+    assert "did not exit at the timeout" in message
+    assert "stopped ranks" not in message
+
+
+def _partial_queue_write_worker(rank, world_size, init_method, peer_ready=None):
+    from multiprocessing.connection import Connection
+
+    if rank != 0:
+        print("waiting peer started", flush=True)
+        peer_ready.set()
+        while True:
+            time.sleep(1)
+
+    if peer_ready is not None:
+        assert peer_ready.wait(60), "waiting peer did not start"
+
+    send = Connection._send
+
+    def exit_after_header(connection, buffer):
+        send(connection, buffer)
+        assert len(buffer) == 4
+        print("partial message header sent", flush=True)
+        os._exit(7)
+
+    Connection._send = exit_after_header
+    raise RuntimeError("x" * (1024 * 1024))
+
+
+def _check_partial_queue_write(tmp_dir, world_size):
+    args = ()
+    if world_size > 1:
+        torch = pytest.importorskip("torch")
+        args = (torch.multiprocessing.get_context("spawn").Event(),)
+    with pytest.raises(pytest.fail.Exception) as failure:
+        spawn_accelerator_ranks(
+            _partial_queue_write_worker,
+            Path(tmp_dir),
+            world_size=world_size,
+            timeout=60,
+            args=args,
+            fresh_ranks=True,
+        )
+    assert "exit codes: [7" in str(failure.value)
+    print("worker failure reported", flush=True)
+
+
+def _run_partial_queue_write_under_watchdog(tmp_path, *, world_size):
+    _require_devices(world_size)
+    accel_dir = Path(__file__).resolve().parent
+    repo_root = accel_dir.parents[2]
+    env = os.environ.copy()
+    existing_pythonpath = env.get("PYTHONPATH")
+    path_entries = [str(repo_root), str(accel_dir)]
+    if existing_pythonpath:
+        path_entries.append(existing_pythonpath)
+    env["PYTHONPATH"] = os.pathsep.join(path_entries)
+    command = [
+        sys.executable,
+        "-c",
+        "from test_spawn_harness import _check_partial_queue_write; "
+        f"_check_partial_queue_write({str(tmp_path)!r}, {world_size})",
+    ]
+    with subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        start_new_session=True,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=120)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            stdout, stderr = process.communicate()
+            pytest.fail(f"spawn harness exceeded the outer watchdog after a partial queue write\n{stdout}\n{stderr}")
+    assert process.returncode == 0, stderr
+    assert "partial message header sent" in stdout
+    assert "worker failure reported" in stdout
+    if world_size > 1:
+        assert "waiting peer started" in stdout
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX pipe Connection._send and process groups")
+def test_partial_queue_write_does_not_block_spawn_harness(tmp_path):
+    _run_partial_queue_write_under_watchdog(tmp_path, world_size=1)
+
+
+@pytest.mark.multi_gpu
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX pipe Connection._send and process groups")
+def test_partial_queue_write_with_waiting_peer_does_not_block_spawn_harness(tmp_path):
+    _run_partial_queue_write_under_watchdog(tmp_path, world_size=2)

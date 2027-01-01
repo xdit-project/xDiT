@@ -123,14 +123,15 @@ def align_time(t: float, r: float) -> tuple[float, float]:
     """Return ``(kappa, aligned_t)`` from paper Eqs. 5-6.
 
     ``r`` is the ratio of clean-signal coefficients between grids: for a DCT
-    expansion from ``h x w`` to ``H x W`` it is ``sqrt(H * W / (h * w))``.
+    resize from ``h x w`` to ``H x W`` it is ``sqrt(H * W / (h * w))``, below 1
+    when the grid loses cells and the signal shrinks against the noise.
     """
     t = _finite("t", t)
     r = _finite("r", r)
     if not 0.0 <= t <= 1.0:
         raise ValueError(f"t must be in [0, 1], got {t}")
-    if r < 1.0:
-        raise ValueError(f"r must be >= 1, got {r}")
+    if r <= 0.0:
+        raise ValueError(f"r must be positive, got {r}")
     kappa = r / (1.0 + (r - 1.0) * t)
     return kappa, kappa * t
 
@@ -167,6 +168,17 @@ def expand_state(
     coeffs = dct_2d(noise_full) * t
     coeffs[..., :h, :w] = dct_2d(x)
     return (idct_2d(coeffs) * kappa).to(x.dtype), aligned_t
+
+
+def shrink_state(x: torch.Tensor, hw: tuple[int, int], t: float) -> torch.Tensor:
+    """Cut a state at flow time ``t`` to the DCT coefficients of a smaller grid, scaled to its aligned time."""
+    _check_spatial(x)
+    H, W = _grid("hw", hw)
+    h, w = x.shape[-2:]
+    if H > h or W > w or (H, W) == (h, w):
+        raise ValueError(f"shrink target {(H, W)} must fit in and differ from the state grid {(h, w)}")
+    kappa, _ = align_time(t, math.sqrt(H * W / (h * w)))
+    return (dct_resize(x, (H, W)).to(_compute_dtype(x)) * kappa).to(x.dtype)
 
 
 def stage_grids(
@@ -223,22 +235,21 @@ def transition_time(power: float, tolerance: float) -> float:
     return 1.0 / (1.0 + math.sqrt(tolerance / (power * (1.0 + power - tolerance))))
 
 
-def retained_cutoff(grid: tuple[int, int], full_hw: tuple[int, int]) -> float:
-    """Conservative per-axis cutoff in cycles per full-grid cell."""
-    h, w = _grid("grid", grid)
-    H, W = _grid("full_hw", full_hw)
-    if h > H or w > W:
-        raise ValueError(f"grid {(h, w)} must fit in full grid {(H, W)}")
-    return 0.5 * min(h / H, w / W)
-
-
 @dataclass(frozen=True)
 class Transition:
+    """A change of grid before step ``index``, whose flow time moves from ``sigma`` to ``aligned_sigma``.
+
+    ``tail`` holds new flow times for the steps after ``index``; ``None`` keeps the native ones.
+    ``last`` tells whether the run stays on ``new_grid``.
+    """
+
     index: int
     old_grid: tuple[int, int]
     new_grid: tuple[int, int]
     sigma: float
     aligned_sigma: float
+    tail: Optional[tuple[float, ...]] = None
+    last: bool = True
 
 
 def transition(index: int, sigma: float, old: tuple[int, int], new: tuple[int, int]) -> Transition:
@@ -258,88 +269,3 @@ def schedule_values(sigmas) -> list[float]:
     if any(b >= a for a, b in zip(values, values[1:])):
         raise ValueError("sigmas must be strictly decreasing")
     return values
-
-
-def plan_transitions(sigmas, grids: Sequence[tuple[int, int]], thresholds: Sequence[float]) -> list[Transition]:
-    """Map transition thresholds to step indices on a native flow schedule.
-
-    ``sigmas`` has ``n + 1`` strictly decreasing values in ``[0, 1]`` (``n``
-    steps plus the terminal value). Transition ``i`` happens at the first step
-    whose sigma is at most ``thresholds[i]``: the state at that sigma moves to
-    ``grids[i + 1]`` and the step runs from ``aligned_sigma``. The step count
-    stays ``n``. Every stage must run at least one step.
-    """
-    values = schedule_values(sigmas)
-    grids = [_grid("grid", g) for g in grids]
-    if not grids:
-        raise ValueError("grids must not be empty")
-    for old, new in zip(grids, grids[1:]):
-        if new[0] < old[0] or new[1] < old[1] or new == old:
-            raise ValueError(f"stage grid {new} must contain and exceed {old}")
-    thresholds = [_finite("threshold", v) for v in thresholds]
-    if len(thresholds) != len(grids) - 1:
-        raise ValueError(f"need {len(grids) - 1} thresholds for {len(grids)} grids, got {len(thresholds)}")
-    n = len(values) - 1
-    plan = []
-    for threshold, old, new in zip(thresholds, grids, grids[1:]):
-        if not 0.0 < threshold < 1.0:
-            raise ValueError(f"thresholds must be in (0, 1), got {threshold}")
-        index = next((i for i in range(n) if values[i] <= threshold), n)
-        if index == 0 or index == n:
-            raise ValueError(f"threshold {threshold} selects step {index} of {n}; each stage needs at least one step")
-        if plan and index <= plan[-1].index:
-            raise ValueError(f"threshold {threshold} repeats or precedes step {plan[-1].index}")
-        plan.append(transition(index, values[index], old, new))
-    return plan
-
-
-@dataclass(frozen=True)
-class EmpiricalSpectrum:
-    """Measured clean-signal power of one checkpoint representation, called as ``power(cutoff, full_hw)``.
-
-    ``P = exp(log_amplitude + gamma * log(N)) * f**-beta`` relative to unit noise
-    variance, with ``N = H * W`` cells of the full grid ``(H, W)``. The log amplitude
-    is raised to at least ``log_amplitude_floor`` when set. ``f`` is the middle of the two-index band
-    above ``cutoff`` (``cutoff + 1 / (2 * min(H, W))`` cycles per cell), where such fits are
-    measured. Frequencies outside ``frequency_range`` and, when set, areas outside
-    ``area_range`` are refused rather than extrapolated.
-    """
-
-    name: str
-    log_amplitude: float
-    beta: float
-    gamma: float
-    frequency_range: tuple[float, float]
-    area_range: Optional[tuple[int, int]] = None
-    log_amplitude_floor: Optional[float] = None
-
-    def __post_init__(self):
-        low, high = (_finite("frequency_range", value) for value in self.frequency_range)
-        if not 0 < low < high:
-            raise ValueError(f"{self.name}: need 0 < frequency_range[0] < frequency_range[1]")
-        if self.area_range is not None and not 0 < _grid("area_range", self.area_range)[0] <= self.area_range[1]:
-            raise ValueError(f"{self.name}: area_range must be increasing")
-        for name in ("log_amplitude", "beta", "gamma"):
-            _finite(name, getattr(self, name))
-        if self.log_amplitude_floor is not None:
-            _finite("log_amplitude_floor", self.log_amplitude_floor)
-
-    def __call__(self, cutoff: float, full_hw: tuple[int, int]) -> float:
-        height, width = _grid("full_hw", full_hw)
-        cells = height * width
-        frequency = _finite("cutoff", cutoff) + 1 / (2 * min(height, width))
-        if self.area_range is not None and not self.area_range[0] <= cells <= self.area_range[1]:
-            raise ValueError(
-                f"{self.name} SPD spectrum covers {self.area_range[0]}-{self.area_range[1]} latent cells, "
-                f"got {height}x{width} = {cells}; choose an output size in that range or disable --use_spd"
-            )
-        low, high = self.frequency_range
-        if not low <= frequency <= high:
-            raise ValueError(
-                f"{self.name} SPD spectrum covers {low}-{high} cycles per cell, got {frequency:.4f} "
-                f"for cutoff {cutoff} on a {height}x{width} grid; choose other --spd_scales"
-            )
-        amplitude = self.log_amplitude + self.gamma * math.log(cells)
-        if self.log_amplitude_floor is not None:
-            amplitude = max(self.log_amplitude_floor, amplitude)
-        return math.exp(amplitude) * frequency**-self.beta

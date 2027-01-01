@@ -49,3 +49,4 @@ There is no option to set. Each branch runs its own image-only blocks when the r
 - a prompt or negative prompt of more than 512 tokens
 - an image whose tokens do not divide over all ranks
 - a sparse attention backend that selects blocks of neighbouring tokens
+- an attention window (`--spd_window`), on the steps where it applies

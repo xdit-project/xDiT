@@ -31,6 +31,7 @@ TINY = {
     "axes_dims_rope": (4, 4, 4, 4),
 }
 LOCAL = "an attention that takes blocks of neighbouring tokens"
+WINDOW = "an attention window"
 # (text tokens of each branch, image grid, reference grid of each branch, whether the image blocks are shared)
 CASES = {
     "even": ((4, 4), (2, 4), None, True),
@@ -40,6 +41,7 @@ CASES = {
     "references in one branch": ((4, 4), (2, 4), ((1, 4), None), False),
     "one branch's text sharded": ((6, 4), (2, 4), None, False),
     LOCAL: ((4, 4), (2, 4), None, False),
+    WINDOW: ((4, 4), (2, 4), None, False),
 }
 
 
@@ -76,6 +78,15 @@ def _inputs(branch, text_lens, image_grid, reference_grids):
     return inputs
 
 
+def _without_window(kwargs):
+    """The call without its window, which covers every token here: SDPA serves none."""
+    from xfuser.core.attention.spec import ATTENTION_WINDOW_KEY
+
+    options = dict(kwargs.get("attention_kwargs") or {})
+    options.pop(ATTENTION_WINDOW_KEY, None)
+    return {**kwargs, "attention_kwargs": options}
+
+
 def _usp(worlds):
     """USP, recording in `worlds` how many ranks each call exchanges over."""
     from xfuser.core.distributed import get_ulysses_parallel_world_size
@@ -83,7 +94,7 @@ def _usp(worlds):
 
     def attention(*args, **kwargs):
         worlds.append(get_ulysses_parallel_world_size())
-        return USP(*args, **kwargs)
+        return USP(*args, **_without_window(kwargs))
 
     return attention
 
@@ -94,7 +105,7 @@ def _grouped(worlds):
     from xfuser.model_executor.layers.usp_sdma import grouped_qkv_attention
 
     def attention(*args, **kwargs):
-        output = grouped_qkv_attention(*args, **kwargs)
+        output = grouped_qkv_attention(*args, **_without_window(kwargs))
         assert output is not None, "the call left the head-group path"
         worlds.append(get_ulysses_parallel_world_size())
         return output
@@ -109,7 +120,7 @@ def _worker(rank, world_size, init_method, result_queue, a2a, steps=False):
         from diffusers.models.transformers.transformer_flux3 import Flux3Transformer2DModel
 
         from xfuser.config.ulysses_a2a import UlyssesA2AConfig
-        from xfuser.core.attention.spec import AttentionBackendType
+        from xfuser.core.attention.spec import ATTENTION_WINDOW_KEY, AttentionBackendType, AttentionWindow
         from xfuser.core.distributed import parallel_state
         from xfuser.model_executor.layers import usp, usp_sdma
         from xfuser.model_executor.models.transformers import transformer_flux3
@@ -175,6 +186,8 @@ def _worker(rank, world_size, init_method, result_queue, a2a, steps=False):
                 torch.manual_seed(0)
                 stock = Flux3Transformer2DModel(**TINY, flow_map=False).eval()
                 expected = stock(**inputs).sample
+                if case == WINDOW:
+                    inputs["attention_kwargs"] = {ATTENTION_WINDOW_KEY: AttentionWindow(torch.tensor(99))}
                 for share in (False, True):
                     wrapper = transformer_flux3.xFuserFlux3Transformer2DWrapper(**TINY, flow_map=False).eval()
                     wrapper.load_state_dict(stock.state_dict())

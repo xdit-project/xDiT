@@ -206,13 +206,15 @@ enable a setting and their `--no-...` spellings disable it.
 ## Spectral Progressive Diffusion
 
 See [Spectral Progressive Diffusion](spectral_progressive_diffusion.md)
-for supported checkpoint settings and calibration.
+for supported checkpoints and their settings.
 
 | Syntax | Parser default | Description |
 | --- | --- | --- |
 | <a id="-use_spd"></a><a id="--use_spd"></a>`--use_spd` | `False` | Enable Spectral Progressive Diffusion on a supported checkpoint. |
 | <a id="-spd_scales"></a><a id="--spd_scales"></a>`--spd_scales` `FLOAT [FLOAT ...]` | `(0.75, 1.0)` | Increasing spatial scales ending at 1. The model adapter selects supported stage grids. |
-| <a id="-spd_tolerance"></a><a id="--spd_tolerance"></a>`--spd_tolerance` `FLOAT` | `0.01` | Error tolerance for calibrated SPD schedules, in (0, 1). Default: 0.01. |
+| <a id="-spd_tolerance"></a><a id="--spd_tolerance"></a>`--spd_tolerance` `FLOAT` | `0.01` | Error tolerance in (0, 1) for leaving a reduced stage; a larger one stays there longer. Default: 0.01. |
+| <a id="-spd_full_steps"></a><a id="--spd_full_steps"></a>`--spd_full_steps` `INT` | `5` | Denoising steps at full size before the reduced stages. More steps keep the image closer to the one without SPD, and take longer. Default: 5. |
+| <a id="-spd_window"></a><a id="--spd_window"></a>`--spd_window` `FLOAT` | `0.0` | Scale of the attention window, which shrinks as the noise falls; 1 is the width that the model's power law gives. Needs --attention\_backend aiter\_bf16 or aiter\_fp8. Default: 0, the backend's own attention. |
 
 ## Benchmarking, profiling, and output
 

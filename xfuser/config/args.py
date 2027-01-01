@@ -286,8 +286,27 @@ def _add_spd_args(parser) -> None:
     parser.add_argument(
         "--spd_tolerance",
         type=float,
-        default=0.01,
-        help="Error tolerance for calibrated SPD schedules, in (0, 1). Default: 0.01.",
+        default=xFuserArgs.spd_tolerance,
+        help=("Error tolerance in (0, 1) for leaving a reduced stage; a larger one stays there longer. Default: 0.01."),
+    )
+    parser.add_argument(
+        "--spd_full_steps",
+        type=int,
+        default=xFuserArgs.spd_full_steps,
+        help=(
+            "Denoising steps at full size before the reduced stages. More steps keep the image "
+            "closer to the one without SPD, and take longer. Default: 5."
+        ),
+    )
+    parser.add_argument(
+        "--spd_window",
+        type=float,
+        default=xFuserArgs.spd_window,
+        help=(
+            "Scale of the attention window, which shrinks as the noise falls; 1 is the width that the "
+            "model's power law gives. Needs --attention_backend aiter_bf16 or aiter_fp8. "
+            "Default: 0, the backend's own attention."
+        ),
     )
 
 
@@ -321,6 +340,8 @@ class xFuserArgs:
     use_spd: bool = False
     spd_scales: Tuple[float, ...] = (0.75, 1.0)
     spd_tolerance: float = 0.01
+    spd_full_steps: int = 5
+    spd_window: float = 0.0
     # Parallel arguments
     # data parallel
     data_parallel_degree: int = 1
@@ -501,6 +522,10 @@ class xFuserArgs:
     def __post_init__(self):
         if not math.isfinite(self.spd_tolerance) or not 0 < self.spd_tolerance < 1:
             raise ValueError("--spd_tolerance must be finite and in (0, 1)")
+        if self.spd_full_steps < 0:
+            raise ValueError("--spd_full_steps must be at least 0")
+        if not math.isfinite(self.spd_window) or self.spd_window < 0:
+            raise ValueError("--spd_window must be finite and at least 0")
         if not self.spd_scales or any(
             isinstance(scale, bool) or not math.isfinite(scale) or not 0 < scale <= 1 for scale in self.spd_scales
         ):

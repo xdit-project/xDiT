@@ -1,7 +1,7 @@
 """Spectral Progressive Diffusion (SPD) on unchanged diffusers pipeline loops.
 
 ``spd_request`` scopes one SPD request around a caller's unchanged pipeline call.
-Without SPD, or with scales ``[1.0]``, it installs nothing. With SPD it runs one
+Without SPD, or with scales ``(1.0,)``, it installs nothing. With SPD it runs one
 ``SpdRequest`` through request-local hooks: ``prepare_latents`` keeps the native noise
 draw and returns its first-stage truncation. A native step callback or modular
 loop block enters stage ``k`` after step
@@ -16,10 +16,12 @@ position IDs or a schedule shift that the native loop derives from the latents).
 """
 
 import contextlib
-import functools
 import inspect
+import math
 
 import torch
+
+from xfuser.core.attention.spec import ATTENTION_WINDOW_KEY, AttentionWindow
 
 from .numerics import dct_resize
 from .request import SpdRequest
@@ -131,13 +133,13 @@ def channel_condition_hooks(pipe, request, current_grid, key, mask_channels):
 
     def prepare_without_condition(*args, **kw):
         latents, condition = prepare(*args, **kw)
-        conditions[request.grids[-1]] = condition
+        conditions[request.full_grid] = condition
         return latents, condition.new_empty(0)
 
     def append_condition(_module, args, kw):
         grid = current_grid()
         if grid not in conditions:
-            native = conditions[request.grids[-1]]
+            native = conditions[request.full_grid]
             mask, clean = native[:, :mask_channels], native[:, mask_channels:]
             clean, mask = resize_condition(clean, mask, grid)
             conditions[grid] = torch.cat([mask, clean], dim=1)
@@ -152,14 +154,6 @@ def check_full_size_noise(name, latents, full_hw, dims):
     """Refuse caller-supplied noise that is not the full-size ``dims``-D draw ending in ``full_hw``."""
     if latents is not None and (latents.dim() != dims or tuple(latents.shape[-2:]) != tuple(full_hw)):
         raise ValueError(f"{name} SPD latents must be full-size {dims}-D noise ending in {tuple(full_hw)}")
-
-
-def check_static_shift(name, scheduler):
-    """Refuse a dynamic shift that the native loop would derive from the reduced first-stage latents."""
-    if scheduler.config.get("use_dynamic_shifting"):
-        raise ValueError(
-            f"{name} SPD supports static-shift schedules only; the native shift follows the reduced latents"
-        )
 
 
 def patch_token_cells(pipe, tokens, cells_hw):
@@ -183,7 +177,7 @@ def current_grid_metadata(pipe, request, current_grid, key, build):
 
     def current_metadata(_module, args, kw):
         grid = current_grid()
-        if grid == request.grids[-1]:
+        if grid == request.full_grid:
             return None
         if grid not in metadata:
             metadata[grid] = build(grid, kw[key])
@@ -191,6 +185,67 @@ def current_grid_metadata(pipe, request, current_grid, key, build):
         return args, kw
 
     return transformer_pre_hook(pipe, current_metadata)
+
+
+# Up to this many image tokens (2048x2048 pixels at 16 per token), launching the kernels takes longer
+# than the work that a window saves.
+_DENSE_TOKENS = 128 * 128
+
+
+@contextlib.contextmanager
+def image_window(pipe, request, token_grid, tokens="hidden_states", ids="img_ids"):
+    """Attend at every step within the window of the request's ``PowerLawPlanner``, for a row-major image.
+
+    ``token_grid(grid)`` is the (h, w) token grid of an integration grid. A window over the flattened
+    tokens is local along one axis only, so odd steps pass the image column by column: its tokens and
+    position ids are transposed on entry and the output back. The window never holds fewer tokens
+    than the first stage's grid. The transformer applies ``attention_kwargs[ATTENTION_WINDOW_KEY]``.
+    """
+    planner, scale = request.planner, request.settings.window
+    fewest = math.prod(token_grid(request.stages[0]))
+    transposed_ids, transposed = {}, None
+
+    def transpose(tensor, h, w, dim):
+        return tensor.unflatten(dim, (h, w)).transpose(dim, dim + 1).flatten(dim, dim + 1).contiguous()
+
+    def enter(_module, args, kw):
+        nonlocal transposed
+        transposed = None
+        h, w = token_grid(request.grid)
+        if h * w <= _DENSE_TOKENS:
+            return None
+        index, sigma = request.step
+        lines, length = (w, h) if index % 2 else (h, w)
+        full_cells = request.full_grid[1] if index % 2 else request.full_grid[0]
+        width = planner.spectrum.window(sigma, lines, planner.uncertainty, full_cells=full_cells)
+        width = min(lines, round(scale * max(width, fewest / length)))
+        if width == lines:
+            return None
+        window = AttentionWindow(torch.tensor(width * length // 2))
+        kw["attention_kwargs"] = {**(kw.get("attention_kwargs") or {}), ATTENTION_WINDOW_KEY: window}
+        if index % 2:
+            transposed = (h, w)
+            kw[tokens] = transpose(kw[tokens], h, w, 1)
+            if transposed not in transposed_ids:
+                transposed_ids[transposed] = transpose(kw[ids], h, w, kw[ids].dim() - 2)
+            kw[ids] = transposed_ids[transposed]
+        return args, kw
+
+    def leave(_module, _args, output):
+        if transposed is None:
+            return None
+        h, w = transposed
+        if isinstance(output, tuple):
+            return (transpose(output[0], w, h, 1), *output[1:])
+        output.sample = transpose(output.sample, w, h, 1)
+        return output
+
+    with transformer_pre_hook(pipe, enter):
+        handle = pipe.transformer.register_forward_hook(leave)
+        try:
+            yield
+        finally:
+            handle.remove()
 
 
 @contextlib.contextmanager
@@ -286,19 +341,17 @@ def spd_request(
     to_cells=_identity_latents,
     to_latents=_identity_latents,
     hooks=None,
-    spd_scales=None,
-    spd_tolerance=0.01,
-    spd_power=None,
+    spd_planner=None,
+    spd_settings=None,
     spd_on_transition=None,
-    spd_transition_step=None,
     divisors: tuple[int, int] = (2, 2),
     blocks=None,
     **kwargs,
 ):
-    """Yield the keyword arguments for ``pipe(**kwargs)``, with SPD when ``spd_scales`` has reduced stages.
+    """Yield the keyword arguments for ``pipe(**kwargs)``, with SPD when ``spd_settings`` has reduced stages.
 
     The caller makes the call inside the ``with`` block; this context only installs and
-    removes request-local hooks. Without SPD, or with scales ``[1.0]``, it yields ``kwargs``
+    removes request-local hooks. Without settings, or with scales ``(1.0,)``, it yields ``kwargs``
     unchanged and installs nothing. With SPD it uses ``callback_on_step_end``
     or modular loop blocks. On normal exit it checks that the request reached
     its full-resolution stage. Diagnostics go to ``pipe.spd_diagnostics``.
@@ -312,63 +365,61 @@ def spd_request(
       integration grid ``grid`` to ``(..., H, W)`` cells and back (default: they are the same).
     - ``hooks(target, arguments, request, current_grid)``: extra context managers for the
       request; ``current_grid()`` is the integration grid of the current stage.
-    - ``spd_transition_step(target)``: choose the expansion step from the native schedule for
-      a two-stage request. This is an alternative to a measured spectrum.
+
+    ``spd_planner`` is the model's ``StagePlanner``. It plans every change of grid when the latents
+    are prepared, so the native loop must set its timesteps before that. ``spd_settings`` are the
+    user's ``StageSettings``.
 
     ``prepare_latents`` may return the latents or a tuple whose first item is the latents.
     Other tuple items must stay valid at every stage grid; the integration owns resizing
     grid-dependent conditioning. ``divisors`` defines the native spatial packing constraints.
 
     ``blocks=(prepare_type, step_type)`` is for a diffusers modular pipeline, whose block
-    tree resolves sizes and draws the noise inside the call. After the native ``prepare_type``
+    tree resolves sizes and draws the noise inside the call. ``prepare_type`` is the first block after
+    which both the latents and the timesteps are ready. After the native ``prepare_type``
     block, ``arguments`` is the live ``state.values`` mapping. The request is planned and
     the hooks are entered before the first ``to_cells`` conversion of the drawn ``latents``. After the
     native loop block ``step_type`` of step ``i``, its loop ``latents`` enter stage ``i + 1``.
     """
-    if spd_scales is None or tuple(spd_scales) == (1.0,):
+    if spd_settings is None or not spd_settings.reduced:
         if _ACTIVE_REQUEST_ATTR not in pipe.__dict__:  # an off call inside a running request keeps its diagnostics
             pipe.spd_diagnostics = None
         yield kwargs
         return
     if _ACTIVE_REQUEST_ATTR in pipe.__dict__:
         raise RuntimeError("an SPD request is already running on this pipeline")
-    request = grid = None
+    request = None
     pipe.spd_diagnostics = None
     with contextlib.ExitStack() as stack:
         stack.enter_context(override(pipe, _ACTIVE_REQUEST_ATTR, True))
 
         def start(target, arguments):
-            nonlocal request, grid
+            nonlocal request
             if request is not None:
                 raise RuntimeError("an SPD request prepares its latents once")
             request = SpdRequest(
-                target.scheduler,
+                target,
                 solver,
                 full_grid(target, arguments),
-                spd_scales,
-                spd_tolerance,
-                spd_power,
+                spd_planner,
+                spd_settings,
                 spd_on_transition,
                 divisors,
-                transition_step=None if spd_transition_step is None else functools.partial(spd_transition_step, target),
             )
-            grid = request.grids[0]
-            if hooks is not None:
-                return hooks(target, arguments, request, lambda: grid)
+            return None if hooks is None else hooks(target, arguments, request, lambda: request.grid)
 
         def first_stage(target, latents):
-            noise = share_replica_noise(to_cells(target, latents, request.grids[-1]))
+            noise = share_replica_noise(to_cells(target, latents, request.full_grid))
             # Hand the loop contiguous latents, as its native draw: DCT results are transposed
             # views, and native loops pass latents to NCCL/RCCL collectives, which refuse those.
-            return to_latents(target, request.start(noise)).contiguous()
+            state = request.start(noise)
+            pipe.spd_diagnostics = request.diagnostics()  # the plan, e.g. for decode-time traces
+            return to_latents(target, state).contiguous()
 
         def enter_stage(target, index, latents):
-            nonlocal grid
             if not request.due(index):
                 return None
-            cells = request.enter(index, to_cells(target, latents, grid))
-            grid = tuple(cells.shape[-2:])
-            pipe.spd_diagnostics = request.diagnostics()  # plan and transitions so far, e.g. for decode-time traces
+            cells = request.enter(index, to_cells(target, latents, request.grid))
             return to_latents(target, cells).contiguous()
 
         boundary = observe_native_steps(

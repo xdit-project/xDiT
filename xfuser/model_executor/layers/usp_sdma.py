@@ -56,7 +56,7 @@ import torch.distributed as dist
 
 from xfuser.config.ulysses_a2a import UlyssesA2AConfig
 from xfuser.core.attention import registry as attention_registry
-from xfuser.core.attention.spec import AttentionBackendType
+from xfuser.core.attention.spec import ATTENTION_WINDOW_KEY, AttentionBackendType, AttentionWindow
 from xfuser.core.distributed import (
     get_ring_parallel_world_size,
     get_runtime_state,
@@ -80,7 +80,7 @@ from xfuser.logger import init_logger, warn_once
 logger = init_logger(__name__)
 
 # Keys of attention_kwargs that dense backends read and the ops do not carry to them
-# (they carry valid_kv_len and the varlen key packing): a call that sets one stays on
+# (they carry valid_kv_len, the varlen key packing and the attention window): a call that sets one stays on
 # the default all-to-all. Every other key configures sparse backends, which never take this path.
 _UNFORWARDED_KWARGS = ("attn_mask", "pre_quantized", "q_descale", "k_descale", "v_descale", "seqlens_k", "return_lse")
 
@@ -396,6 +396,7 @@ def finish(
     runs on `x` after it sends its last output and before it waits for the peers' outputs; it then
     returns (its output, module(x))."""
     kwargs = attention_kwargs or {}
+    window = kwargs.get(ATTENTION_WINDOW_KEY)
     module, x = project if project is not None else (None, None)
     out, *projected = _call_ops()[2](
         token,
@@ -411,6 +412,8 @@ def finish(
         bool(is_causal),
         kwargs.get("valid_kv_len"),
         kwargs.get("max_seqlen_k"),
+        window.half if window is not None else None,
+        window.text if window is not None else 0,
         int(kv_head_repeat),
         group.group_name,
         list(scales or ()),
@@ -670,6 +673,8 @@ def _finish_fake(
     is_causal,
     valid_kv_len,
     max_seqlen_k,
+    window_half,
+    window_text,
     kv_head_repeat,
     group_name,
     wire_scales,
@@ -700,6 +705,8 @@ def _sdma_ulysses_finish(
     is_causal: bool,
     valid_kv_len: Optional[int],
     max_seqlen_k: Optional[int],
+    window_half: Optional[torch.Tensor],
+    window_text: int,
     kv_head_repeat: int,
     group_name: str,
     wire_scales: List[torch.Tensor],
@@ -719,6 +726,7 @@ def _sdma_ulysses_finish(
             "indices_k": indices_k,
             "cu_seqlens_k": cu_seqlens_k,
             "max_seqlen_k": max_seqlen_k,
+            ATTENTION_WINDOW_KEY: None if window_half is None else AttentionWindow(window_half, window_text),
         },
         # Custom ops take no list of strings: the names travel comma-joined.
         extra_names.split(",") if extra_names else [],

@@ -6,6 +6,7 @@ import pytest
 import torch
 from diffusers import FlowMatchEulerDiscreteScheduler
 
+from xfuser.core.spectral_progressive_diffusion import ScheduledPlanner, StageSettings
 from xfuser.core.spectral_progressive_diffusion.hooks import observe_native_steps, spd_request
 
 
@@ -24,8 +25,8 @@ class CallbackPipeline:
         callback_on_step_end=None,
         callback_on_step_end_tensor_inputs=("latents",),
     ):
-        latents = self.prepare_latents(full_hw, generator)
         self.scheduler.set_timesteps(20)
+        latents = self.prepare_latents(full_hw, generator)
         for index, timestep in enumerate(self.scheduler.timesteps):
             self.calls.append(latents.clone())
             latents = self.scheduler.step(0.25 * latents, timestep, latents).prev_sample
@@ -39,8 +40,8 @@ def options(**extra):
         solver="flow_euler",
         full_grid=lambda pipe, arguments: arguments["full_hw"],
         divisors=(1, 1),
-        spd_scales=(0.5, 1.0),
-        spd_power=lambda cutoff, full: 1.0,
+        spd_planner=ScheduledPlanner(lambda pipe: 10),
+        spd_settings=StageSettings((0.5, 1.0)),
         **extra,
     )
 

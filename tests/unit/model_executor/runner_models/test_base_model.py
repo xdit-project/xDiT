@@ -325,27 +325,35 @@ def runner_warnings(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("model_name", "use_spd", "tolerance", "expected_warning"),
+    ("model_name", "options", "ignored"),
     [
-        ("Wan2.2-I2V", True, 0.1, True),
-        ("Wan2.2-I2V", True, 0.01, False),
-        ("Wan2.2-I2V", False, 0.1, False),
-        ("flux-3-image-klein-base", True, 0.04, False),
+        ("Wan2.2-I2V", dict(use_spd=True, spd_tolerance=0.1), "--spd_tolerance=0.1"),
+        ("Wan2.2-I2V", dict(use_spd=True, spd_full_steps=2), "--spd_full_steps=2"),
+        ("Wan2.2-I2V", dict(use_spd=True, spd_tolerance=0.01), None),
+        ("Wan2.2-I2V", dict(use_spd=True, spd_scales=(1.0,), spd_tolerance=0.1), None),
+        ("Wan2.2-I2V", dict(use_spd=False, spd_tolerance=0.1), None),
+        ("flux-3-image-klein-base", dict(use_spd=True, spd_tolerance=0.04, spd_full_steps=2), None),
     ],
 )
-def test_spd_tolerance_warns_only_when_ignored_by_an_active_schedule(
-    tmp_path, runner_warnings, model_name, use_spd, tolerance, expected_warning
+def test_spd_warns_only_about_options_that_an_active_schedule_ignores(
+    tmp_path, runner_warnings, model_name, options, ignored
 ):
-    config = xFuserArgs(model=model_name, output_directory=str(tmp_path), use_spd=use_spd, spd_tolerance=tolerance)
+    config = xFuserArgs(model=model_name, output_directory=str(tmp_path), **options)
     base_model.MODEL_REGISTRY[model_name](config)
 
-    warnings = [message for message in runner_warnings() if "--spd_tolerance" in message]
-    if expected_warning:
+    warnings = [message for message in runner_warnings() if "--spd_" in message]
+    if ignored:
         (warning,) = warnings
-        assert "ignores --spd_tolerance" in warning
+        assert f"ignores {ignored} " in warning
         assert "native schedule" in warning
     else:
         assert warnings == []
+
+
+def test_wan_spd_refuses_more_than_one_reduced_stage(tmp_path):
+    config = xFuserArgs(model="Wan2.2-I2V", output_directory=str(tmp_path), use_spd=True, spd_scales=(0.5, 0.75, 1.0))
+    with pytest.raises(ValueError, match="one reduced stage"):
+        base_model.MODEL_REGISTRY["Wan2.2-I2V"](config)
 
 
 def test_eval_pass_reaches_modules_beside_and_inside_pipelines(runner_warnings):

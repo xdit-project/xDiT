@@ -197,3 +197,30 @@ def test_cuda_graphs_named_in_the_options_still_copy_a_whole_components_outputs(
     assert compiled["mode"] is None
     assert compiled["options"]["triton.cudagraphs"] and compiled["options"]["deterministic"]
     assert conditional.tolist() == [1.0, 1.0]
+
+
+@pytest.mark.parametrize(("scales", "staged"), [((0.75, 1.0), True), ((1.0,), False)])
+def test_only_the_transformer_of_a_staged_spd_run_compiles_without_cuda_graphs(monkeypatch, scales, staged):
+    model, _ = _model("reduce-overhead", fully_shard_degree=1)
+    model.config = SimpleNamespace(
+        **vars(model.config),
+        use_torch_compile=True,
+        use_spd=True,
+        spd_scales=scales,
+        spd_tolerance=0.01,
+        spd_full_steps=5,
+        spd_window=0.0,
+    )
+    model.config.ulysses_a2a, model.config.ulysses_sdma_kernel_issue, model.config.ulysses_degree = "default", "auto", 1
+    model.pipe.text_encoder = torch.nn.Linear(4, 4)
+    model.settings.transformer_attr_names = ["transformer"]
+    model._get_compiled_pipe_components = lambda: ["transformer", "text_encoder"]
+    compiled = {}
+    monkeypatch.setattr(model, "_compile_whole", lambda module, kwargs: compiled.setdefault(module, kwargs) and module)
+    transformer, text_encoder = model.pipe.transformer, model.pipe.text_encoder
+
+    model._compile_model({"num_inference_steps": 4})
+
+    assert compiled[transformer]["mode"] == ("default" if staged else "reduce-overhead")
+    assert compiled[text_encoder]["mode"] == "reduce-overhead"
+    assert model._transformer_records_cudagraphs() is not staged

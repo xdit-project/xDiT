@@ -12,7 +12,7 @@ blockwise fallback, for a load whose checkpoint the standard loader cannot strea
 every rank for a backend that keeps BF16 weights out of host memory (``keeps_bf16_off_host``).
 """
 
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 
 import torch
 
@@ -24,6 +24,7 @@ from .blockwise_ownership import (
 )
 from .checkpoint import CheckpointManifest, CheckpointRequest
 from .contracts import UnsupportedLoadContract, uses_pipeline_stage_meta
+from .format_backends import TorchaoNvfp4BackendAdapter
 
 
 def build_transformer_structure(wrapper_cls, request: CheckpointRequest, init_kwargs):
@@ -250,10 +251,14 @@ def load_transformer(
         # as TorchAO's quantize-on-load places them, and the post-load walk converts them there. Loaded
         # to the host instead, every rank would hold the whole BF16 transformer in host memory.
         load_kwargs.setdefault("device_map", {"": get_world_group().local_rank})
-    return wrapper_cls.from_pretrained(
-        request.model_name_or_path,
-        torch_dtype=torch_dtype,
-        quantization_config=quantization_config,
-        **load_kwargs,
-        **(init_kwargs or {}),
-    )
+    # Diffusers places the loaded model with Module.to, which cannot move torchao NVFP4 weights
+    # under inference mode: it raises, or leaves a weight that still reports its old device.
+    nvfp4_load = quantization_config is not None and isinstance(adapter, TorchaoNvfp4BackendAdapter)
+    with torch.inference_mode(False) if nvfp4_load else nullcontext():
+        return wrapper_cls.from_pretrained(
+            request.model_name_or_path,
+            torch_dtype=torch_dtype,
+            quantization_config=quantization_config,
+            **load_kwargs,
+            **(init_kwargs or {}),
+        )

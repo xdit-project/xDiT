@@ -77,7 +77,9 @@ def test_torchao_pipeline_mapping_uses_exact_exclusions_for_multiple_encoders(
     calls = []
     framework = a.TextEncoderFrameworkAdapter(
         pipeline_config_factory=lambda mapping: SimpleNamespace(quant_mapping=mapping),
-        torchao_config_factory=lambda exclusions: calls.append(exclusions) or ("torchao", tuple(exclusions)),
+        torchao_config_factory=lambda exclusions, row_scales: (
+            calls.append(exclusions) or ("torchao", tuple(exclusions))
+        ),
     )
 
     config = framework.pipeline_quantization_config(
@@ -197,6 +199,46 @@ def test_torchao_te_native_plan_derives_safe_negative_mapping(modules, monkeypat
         )
     ]
     assert prepared.descriptor.materialization_mode == "streaming"
+
+
+@pytest.mark.parametrize(("row_scales", "granularity"), [(False, "tensor"), (True, "row")])
+def test_torchao_te_streaming_follows_the_adapters_row_scales(monkeypatch, row_scales, granularity):
+    from xfuser.model_executor.models.runner_models.loading import contracts as c
+    from xfuser.model_executor.models.runner_models.loading import fp8_backends as b
+
+    adapter = b.select_fp8_backend(
+        SimpleNamespace(
+            requested_format=c.QuantizationFormat.FP8,
+            selected_backend=c.QuantizationBackend.TORCHAO,
+        ),
+        capabilities=b.Fp8BackendCapabilities(
+            torchao_fp8=True,
+            torchao_diffusers_streaming=True,
+            torchao_text_encoder_streaming=True,
+        ),
+        row_scales=row_scales,
+    )
+    monkeypatch.setattr(b, "derive_untargeted_linear_exclusions", lambda model, targets: ["lm_head"])
+    monkeypatch.setitem(
+        sys.modules,
+        "transformers",
+        SimpleNamespace(TorchAoConfig=lambda quant_type, modules_to_not_convert: quant_type),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "xfuser.core.utils.runner_utils",
+        SimpleNamespace(build_torchao_fp8_config=lambda *, row_scales: "row" if row_scales else "tensor"),
+    )
+
+    prepared = b.prepare_text_encoder_fp8_load(
+        adapter,
+        component_name="text_encoder",
+        targets=("encoder.block",),
+        model_factory=lambda: object(),
+    )
+
+    assert prepared.descriptor.materialization_mode == "streaming"
+    assert prepared.quantization_config == granularity
 
 
 def test_transformers_4_aiter_falls_back_to_post_load(modules):

@@ -39,6 +39,12 @@ def test_pipefusion_cache_method_is_rejected_on_npu(npu_effective):
         xFuserArgs(model="test", cache_method="pipefusion")
 
 
+def test_ulysses_a2a_sdma_is_rejected_on_npu(npu_effective):
+    # SDMA copy engines are ROCm-only; the NPU default stays on the hccl A2A collective.
+    with pytest.raises(ValueError, match=r"--ulysses_a2a sdma .* not supported on NPU"):
+        xFuserArgs(model="test", ulysses_a2a="sdma")
+
+
 def test_device_arch_reports_no_arch_on_npu(monkeypatch):
     monkeypatch.setattr(requirements, "_is_npu", lambda: True)
     requirements._arch_of.cache_clear()

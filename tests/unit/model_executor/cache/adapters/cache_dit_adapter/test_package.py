@@ -588,6 +588,8 @@ def _patch_context_decisions(monkeypatch, cache_config, *, pipeline_warmup):
         decisions.append(reused)
         if not reused:
             manager.set_Fn_buffer(residual, prefix="Fn")
+            # Static reuse needs the block output as well as the Fn comparison tensor.
+            manager.set_Bn_buffer(residual, prefix="Bn")
     return decisions
 
 

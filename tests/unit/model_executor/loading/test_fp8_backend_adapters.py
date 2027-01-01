@@ -51,12 +51,46 @@ def test_backend_selection_uses_injected_capabilities(modules):
     assert selected.storage_semantics == "block_128_scaled"
 
 
+def test_aiter_per_token_capability_selects_the_per_token_adapter(modules):
+    c, b = modules.contracts, modules.backends
+
+    selected = b.select_fp8_backend(
+        _contract(modules, c.QuantizationBackend.AITER),
+        capabilities=b.Fp8BackendCapabilities(aiter_per_token=True, torchao_fp8=True),
+    )
+
+    assert type(selected) is b.AiterPerTokenFp8BackendAdapter
+    assert selected.backend is c.QuantizationBackend.AITER
+    assert selected.storage_semantics == "rowwise_dynamic"
+
+
+def test_aiter_per_token_fp8_converts_after_load(modules):
+    """Its weight scales need each whole weight: no quantize-on-load config for the transformer or the
+    text encoder, and the load log says why."""
+    c, b = modules.contracts, modules.backends
+    adapter = b.select_fp8_backend(
+        _contract(modules, c.QuantizationBackend.AITER),
+        capabilities=b.Fp8BackendCapabilities(aiter_per_token=True),
+    )
+
+    transformer = b.prepare_native_transformer_fp8_load(
+        adapter, component_name="transformer", targets=("blocks",), stream_quant=True
+    )
+    text_encoder = b.prepare_text_encoder_fp8_load(adapter, component_name="text_encoder", targets=("layers",))
+
+    for prepared in (transformer, text_encoder):
+        assert prepared.quantization_config is None
+        assert prepared.descriptor.materialization_mode == "post_load"
+        assert prepared.descriptor.fallback_reason == b.AITER_PER_TOKEN_STREAMING_FALLBACK
+
+
 def test_hardware_and_package_probes_are_injectable(modules):
     b = modules.backends
     calls = []
 
     capabilities = b.probe_fp8_backend_capabilities(
         aiter_probe=lambda: calls.append("aiter") or False,
+        aiter_per_token_probe=lambda: calls.append("aiter_per_token") or (False, "not gfx950"),
         torchao_accelerator_probe=lambda: calls.append("accelerator") or True,
         torchao_probe=lambda: calls.append("torchao") or True,
         torchao_diffusers_probe=lambda: calls.append("diffusers") or False,
@@ -72,6 +106,7 @@ def test_hardware_and_package_probes_are_injectable(modules):
 
     assert calls == [
         "aiter",
+        "aiter_per_token",
         "accelerator",
         "torchao",
         "diffusers",
@@ -84,6 +119,7 @@ def test_hardware_and_package_probes_are_injectable(modules):
         torchao_diffusers_streaming=False,
         torchao_text_encoder_streaming=False,
         torchao_fsdp_patches=True,
+        aiter_per_token_reason="not gfx950",
         aiter_transformers_reason="AITER FP8 backend is unavailable",
         torchao_text_encoder_reason="Transformers TorchAO unavailable",
     )
@@ -518,6 +554,36 @@ def test_torchao_without_native_diffusers_api_is_explicit_fallback(modules):
     assert "Diffusers TorchAoConfig API" in prepared.descriptor.fallback_reason
     assert "torchao" in prepared.descriptor.log_message()
     assert "post_load" in prepared.descriptor.log_message()
+
+
+@pytest.mark.parametrize(
+    ("row_scales", "granularity", "storage"),
+    [(False, "tensor", "tensorwise_dynamic"), (True, "row", "rowwise_dynamic")],
+)
+def test_torchao_row_scales_reach_both_conversion_paths(modules, monkeypatch, row_scales, granularity, storage):
+    c, b = modules.contracts, modules.backends
+    adapter = b.select_fp8_backend(
+        _contract(modules, c.QuantizationBackend.TORCHAO),
+        capabilities=b.Fp8BackendCapabilities(torchao_fp8=True),
+        row_scales=row_scales,
+    )
+    converted = []
+    fakes = {
+        "diffusers": SimpleNamespace(TorchAoConfig=lambda quant_type, modules_to_not_convert: quant_type),
+        "xfuser.core.utils.runner_utils": SimpleNamespace(
+            build_torchao_fp8_config=lambda *, row_scales: "row" if row_scales else "tensor",
+            quantize_linear_layers_to_fp8=lambda module, **kwargs: converted.append(kwargs["row_scales"]),
+        ),
+        "xfuser.model_executor.quant.torchao_quantizer": SimpleNamespace(register_torchao_fp32_policy=lambda: None),
+    }
+    for name, fake in fakes.items():
+        monkeypatch.setitem(sys.modules, name, fake)
+
+    adapter.convert_module(object(), device="cpu")
+
+    assert adapter.storage_semantics == storage
+    assert adapter._stream_config_factory([]) == granularity
+    assert converted == [row_scales]
 
 
 def test_untargeted_transformer_does_not_claim_streaming(modules):

@@ -131,5 +131,21 @@ pipefusion` (PipeFusion requires a pipeline degree above 1), and
 `--attention_a2a` (the AITER CUDA/ROCm quantized-sidestream transport). The
 other step caches (`teacache`, `fbcache`, `dbcache`) remain available.
 `--use_torch_compile` stays opt-in and off by default; it is not recommended on
-NPU because the auto-migration patch breaks dynamo tracing. Sparse-attention,
-VSA, and quantized-GEMM support are not part of this stage.
+NPU because the auto-migration patch breaks dynamo tracing.
+
+The attention value domain also narrows on NPU, where the sparse and AITER
+kernels are unavailable:
+
+- The explicit sparse options `--use_ssta_sparse_text_to_image`,
+  `--use_sparseattn_head_balance` (and its deprecated alias
+  `--use_spargeattn_head_balance`) are rejected. The default-on tuning options
+  (`--spargeattn_reorder_sequence`, `--use_spargeattn_static_block_mask`) stay
+  accepted; they are inert without a sparse backend.
+- The FlexAttention block backends (`flex_block_attn`, `flex_block_sparge`) are
+  reported unavailable, so selecting one stops the run at startup.
+- `--use_fast_attn` (DiTFastAttn) is rejected: its inner `flash_attn` kernels
+  are CUDA-only.
+- VDN-H3 window attention narrows to `sdpa`: `--vdn_window_backend` must be
+  `sdpa`, and a window backend derived from `--attention_backend` is refused.
+
+Quantized-GEMM support is not part of this stage.

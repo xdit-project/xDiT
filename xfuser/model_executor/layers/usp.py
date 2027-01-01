@@ -30,7 +30,7 @@ from xfuser.core.attention.backends.aiter_mha_v4.attention_a2a import (
 from xfuser.core.cache_manager.cache_manager import get_cache_manager
 from xfuser.logger import init_logger
 from xfuser.core.attention import registry as attention_registry
-from xfuser.core.attention.spec import AttentionBackendType, VarlenPacking
+from xfuser.core.attention.spec import ATTENTION_WINDOW_KEY, AttentionBackendType, VarlenPacking
 from xfuser.core.attention.spec import AttnCall
 from xfuser.core.attention.spec import Sparsity
 from xfuser.core.distributed.fp8_comms import (
@@ -56,7 +56,8 @@ from xfuser.core.distributed.attention_a2a import (
     use_fused_a2a_output,
     use_fused_a2a_packed,
 )
-from xfuser.config.attention_a2a import sol_input_recipe
+from xfuser.config.attention_a2a import sol_input_recipe, sol_input_scales_span_kv_pad
+from xfuser.core.distributed import flydsl_ulysses
 from xfuser.model_executor.layers import usp_sdma
 from xfuser.model_executor.layers.ulysses_layout import from_send_layout
 from xfuser.model_executor.layers.quantized_attention_output import (
@@ -365,6 +366,7 @@ def _plain_ulysses_exchange() -> bool:
         and not _compile_capture_bypasses_attention()
         and get_runtime_state().fp8_comms is None
         and not usp_sdma.selected()
+        and not flydsl_ulysses.selected()
     )
 
 
@@ -768,13 +770,13 @@ def usp_fused_a2a_input_v(input, pending, valid_kv_len=None):
 
 def _zero_trailing_kv_pad_for_sol(tensor, valid_kv_len, *, sequence_dim):
     """Zero, in place, the rows of this rank's K or V slice at or past ``valid_kv_len`` when a
-    Sol-Attn row consumes the input hop.
+    Sol-Attn row with a per-tensor or per-channel K or V scale consumes the input hop.
 
-    Sol-Attn quantizes K/V over the valid tokens only, but the hop's per-tensor K/V scales span
-    the whole exchanged sequence, where a pad row that is not zero could set a larger scale. The
+    Sol-Attn quantizes K/V over the valid tokens only, but the hop takes those scales over the
+    whole exchanged sequence, where a pad row that is not zero could set a larger scale. The
     pad rows are dropped after the exchange, so zeroing them changes nothing else.
     """
-    if valid_kv_len is None or sol_input_recipe(get_runtime_state().attention_backend) is None:
+    if valid_kv_len is None or not sol_input_scales_span_kv_pad(get_runtime_state().attention_backend):
         return tensor
     local = tensor.shape[sequence_dim]
     start = max(valid_kv_len - get_ulysses_parallel_rank() * local, 0)
@@ -849,6 +851,8 @@ def _attention_a2a_mha(
         unsupported.append("causal masking")
     if (attention_kwargs or {}).get("indices_k") is not None:
         unsupported.append("arbitrary varlen key packing")
+    if (attention_kwargs or {}).get(ATTENTION_WINDOW_KEY) is not None:
+        unsupported.append("an attention window")
     if unsupported:
         raise NotImplementedError("packed Attention A2A does not support " + ", ".join(unsupported))
 
@@ -926,12 +930,7 @@ def usp_attention_a2a_projected(
         return projection(query.new_zeros(logical_shape))
     if not use_fused_a2a_output():
         raise ValueError("usp_attention_a2a_projected requires the Attention A2A output hop")
-    codec = attention_output_codec(projection)
-    if codec is None:
-        raise RuntimeError(
-            "--attention_a2a_output mori requires a quantized output projection; "
-            f"{type(projection).__name__} consumes a BF16 activation"
-        )
+    codec = output_hop_codec(projection)
 
     if get_fused_a2a_mode() > 0:
         output = _attention_a2a_mha(
@@ -964,6 +963,27 @@ def usp_attention_a2a_projected(
             .transpose(1, 2)
             .contiguous()
         )
+    return output_hop_projected(output, projection=projection, codec=codec, logical_shape=logical_shape)
+
+
+def output_hop_codec(projection) -> str:
+    """The activation format the output hop sends to ``projection``; checked before any transport."""
+    codec = attention_output_codec(projection)
+    if codec is None:
+        raise RuntimeError(
+            "--attention_a2a_output mori requires a quantized output projection; "
+            f"{type(projection).__name__} consumes a BF16 activation"
+        )
+    return codec
+
+
+def output_hop_projected(output, *, projection, codec, logical_shape):
+    """Send this rank's BSHD attention output over the full sequence through the output hop.
+
+    Returns ``projection`` applied to this rank's sequence shard, ``logical_shape``. The
+    quantized activation aliases transport buffers that later attention calls rewrite, so
+    it is projected before this function returns.
+    """
     payload, scale = fused_a2a_output(output, get_ulysses_parallel_group(), get_ulysses_parallel_rank(), codec)
     return project_attention_output(projection, QuantizedAttentionOutput(payload, scale, codec), logical_shape)
 
@@ -994,7 +1014,7 @@ def _attention2d_usp(
         raise NotImplementedError("Attention2D currently supports inference only")
     if dropout_p or is_causal:
         raise NotImplementedError("Attention2D requires noncausal attention with dropout_p=0")
-    if runtime.fp8_comms is not None or usp_sdma.selected():
+    if runtime.fp8_comms is not None or usp_sdma.selected() or flydsl_ulysses.selected():
         raise NotImplementedError("Attention2D requires standard unquantized NCCL communication")
     if attention_a2a_enabled or attention_a2a_pending is not None or _has_kv_cache(attn_layer):
         raise NotImplementedError("Attention2D requires direct attention without A2A transport or a pipeline KV cache")
@@ -1237,8 +1257,26 @@ def USP(
             return out
 
     qkv_amaxes = None
+    use_flydsl = False
+    if ulysses_world_size > 1 and fp8_comms is None and flydsl_ulysses.selected():
+        reason = flydsl_ulysses.unsupported_reason(
+            query,
+            key,
+            value,
+            world_size=ulysses_world_size,
+            ring_world_size=ring_world_size,
+            joint_strategy=joint_strategy,
+            extra_inputs=extra_inputs,
+            head_balanced=hb_applied,
+            kv_head_repeat=kv_head_repeat,
+        )
+        if reason is not None:
+            flydsl_ulysses.warn_fallback(reason)
+        use_flydsl = reason is None
     if ulysses_world_size > 1:
-        if fp8_comms is not None:
+        if use_flydsl:
+            query, key, value = flydsl_ulysses.exchange(query, key, value, get_ulysses_parallel_group())
+        elif fp8_comms is not None:
             if extra_inputs:
                 raise NotImplementedError(
                     f"fp8 comms does not support extra Ulysses inputs: {', '.join(name for name, _ in extra_inputs)}."
@@ -1366,7 +1404,14 @@ def USP(
             )
         if not exchange_output:
             return out
-        if fp8_comms is not None:
+        if use_flydsl:
+            reason = flydsl_ulysses.output_unsupported_reason(out, ulysses_world_size)
+            if reason is None:
+                out = flydsl_ulysses.output_exchange(out, get_ulysses_parallel_group())
+            else:
+                flydsl_ulysses.warn_fallback(reason)
+                out = _ft_c_output_all_to_all(out)
+        elif fp8_comms is not None:
             out = fp8_comms_output_all_to_all(out, fp8_comms.o_scale, qkv_amaxes)
         else:
             out = _ft_c_output_all_to_all(out)

@@ -1,5 +1,7 @@
 """CPU tests for how the Wan2.1-VACE runner hands prompts to its diffusers pipeline."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from PIL import Image
@@ -25,6 +27,7 @@ class _FakeVACEPipe:
 @pytest.fixture
 def model():
     model = object.__new__(xFuserWan21VACEModel)
+    model.config = SimpleNamespace(use_spd=False)
     model.pipe = _FakeVACEPipe()
     return model
 

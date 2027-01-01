@@ -144,6 +144,137 @@ def test_group_offload_splits_only_the_components_block_level_reaches(monkeypatc
     }
 
 
+@pytest.fixture
+def cpu_group_offload(monkeypatch):
+    from diffusers.hooks import group_offloading
+
+    cpu = torch.device("cpu")
+    trackers = {}
+    apply = group_offloading.apply_group_offloading
+
+    def apply_on_cpu(module, *, use_stream, record_stream, **kwargs):
+        assert record_stream == use_stream
+        apply(module, **kwargs)
+        if use_stream:
+            # Install Diffusers' streamed tracing hooks without allocating a transfer stream.
+            group = group_offloading.ModuleGroup([], cpu, cpu, offload_leader=module, onload_leader=module)
+            config = group_offloading.GroupOffloadingConfig(
+                cpu, cpu, group_offloading.GroupOffloadingType.LEAF_LEVEL, False, False, False
+            )
+            group_offloading._apply_lazy_group_offloading_hook(module, group, config=config)
+            tracker = module._diffusers_hook.get_hook("lazy_prefetch_group_offloading")
+            assert isinstance(tracker, group_offloading.LazyPrefetchGroupOffloadingHook)
+            assert any(
+                isinstance(
+                    submodule._diffusers_hook.get_hook("layer_execution_tracker"),
+                    group_offloading.LayerExecutionTrackerHook,
+                )
+                for submodule in module.modules()
+                if hasattr(submodule, "_diffusers_hook")
+            )
+            trackers[module] = tracker
+
+    # ModelMixin.enable_group_offload and the runner import this public entry point.
+    monkeypatch.setattr("diffusers.hooks.apply_group_offloading", apply_on_cpu)
+    model, _ = _model(local_rank=0, monkeypatch=monkeypatch, enable_group_cpu_offload=True)
+    model._local_onload_device = lambda: cpu
+    return model, trackers
+
+
+@pytest.mark.parametrize("vae_class", ["AutoencoderKL", "AutoencoderKLFlux2"])
+def test_direct_vae_calls_finalize_leaf_prefetch(cpu_group_offload, vae_class):
+    import diffusers
+
+    model, trackers = cpu_group_offload
+    vae_type = getattr(diffusers, vae_class, None)
+    if vae_type is None:
+        pytest.skip(f"Diffusers does not provide {vae_class}")
+    vae = vae_type(
+        down_block_types=("DownEncoderBlock2D",),
+        up_block_types=("UpDecoderBlock2D",),
+        block_out_channels=(8,),
+        latent_channels=4,
+        norm_num_groups=4,
+    ).eval()
+    model.pipe.components = {"vae": vae}
+    latents = torch.ones(1, 4, 4, 4)
+    image = torch.ones(1, 3, 4, 4)
+    with torch.no_grad():
+        expected_image = vae.decode(latents).sample
+        expected_latents = vae.encode(image).latent_dist.mode()
+
+        xFuserModel._enable_options(model)
+        decoder = vae.decoder
+        if vae_class == "AutoencoderKLFlux2":
+            vae.decoder = torch.compile(decoder, backend="eager")
+
+        for call, component, expected in (
+            (lambda: vae.decode(latents).sample, decoder, expected_image),
+            (lambda: vae.encode(image).latent_dist.mode(), vae.encoder, expected_latents),
+        ):
+            tracker_root = next(module for module in trackers if component in module.modules())
+            trace = trackers[tracker_root].execution_order
+            torch.testing.assert_close(call(), expected)
+            first_count = len(trace)
+            torch.testing.assert_close(call(), expected)
+            assert len(trace) == first_count > 0, f"Trace grew {first_count} -> {len(trace)}"
+            assert tracker_root._diffusers_hook.get_hook("lazy_prefetch_group_offloading") is None
+            first_leaf = trace[0][1]._diffusers_hook.get_hook("group_offloading")
+            assert first_leaf.next_group is not None
+            assert not first_leaf.next_group.onload_self
+
+    for conv in (vae.quant_conv, vae.post_quant_conv):
+        assert conv not in trackers
+        group = conv._diffusers_hook.get_hook("group_offloading").group
+        assert any(weight is conv.weight for module in group.modules for weight in module.parameters())
+    if vae_class == "AutoencoderKLFlux2":
+        assert vae.bn not in trackers
+        group = vae.bn._diffusers_hook.get_hook("group_offloading").group
+        assert any(buffer is vae.bn.running_mean for buffer in group.buffers)
+        assert any(buffer is vae.bn.running_var for buffer in group.buffers)
+
+
+def test_vae_without_group_offload_support_is_rejected(cpu_group_offload, monkeypatch):
+    from diffusers import AutoencoderKL
+
+    model, _ = cpu_group_offload
+    vae = AutoencoderKL(block_out_channels=(8,), latent_channels=4, norm_num_groups=4)
+    monkeypatch.setattr(vae, "_supports_group_offloading", False)
+    model.pipe.components = {"vae": vae}
+
+    with pytest.raises(ValueError, match="does not support group offloading"):
+        xFuserModel._enable_options(model)
+
+
+@pytest.mark.parametrize("vae_class", ["AutoencoderKLWan", "AutoencoderKLQwenImage"])
+def test_temporal_vae_offloads_leaves_with_frame_dependent_execution(cpu_group_offload, vae_class):
+    import diffusers
+
+    model, trackers = cpu_group_offload
+    vae_type = getattr(diffusers, vae_class, None)
+    if vae_type is None:
+        pytest.skip(f"Diffusers does not provide {vae_class}")
+    vae = vae_type(base_dim=8, z_dim=4, dim_mult=[1, 2], num_res_blocks=1, temperal_downsample=[True]).eval()
+    model.pipe.components = {"vae": vae}
+    latents = torch.ones(1, 4, 2, 4, 4)
+    video = torch.ones(1, 3, 5, 4, 4)
+    with torch.no_grad():
+        expected_video = vae.decode(latents).sample
+        expected_latents = vae.encode(video).latent_dist.mode()
+        xFuserModel._enable_options(model)
+        assert vae in trackers, "Temporal VAE must request streamed offload"
+        assert vae._diffusers_hook.get_hook("lazy_prefetch_group_offloading") is None
+        for module in vae.modules():
+            registry = getattr(module, "_diffusers_hook", None)
+            assert registry is None or registry.get_hook("layer_execution_tracker") is None
+        for _ in range(2):
+            torch.testing.assert_close(vae.decode(latents).sample, expected_video)
+            torch.testing.assert_close(vae.encode(video).latent_dist.mode(), expected_latents)
+
+    for conv in (vae.quant_conv, vae.post_quant_conv):
+        assert conv._diffusers_hook.get_hook("group_offloading") is not None
+
+
 def test_offload_places_only_the_runners_resident_components(monkeypatch):
     """A runner that offloads part of its pipeline gets the rest placed, and quantized, on device."""
     monkeypatch.setattr(placement, "get_world_group", lambda: SimpleNamespace(local_rank=3))

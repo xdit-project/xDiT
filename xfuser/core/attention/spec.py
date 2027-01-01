@@ -13,7 +13,7 @@ from typing import Callable, Optional, Tuple
 
 import torch
 
-from xfuser.core.attention.requirements import Requirement
+from xfuser.core.attention.requirements import NEVER, Requirement
 from xfuser.core.attention.constraints import CallConstraint
 
 
@@ -39,6 +39,7 @@ class AttentionBackendType(Enum):
     AITER_FP8 = "AITER FP8"
     AITER_MXFP8 = "AITER MXFP8"
     AITER_F8F6 = "AITER F8F6"
+    AITER_F6F8 = "AITER F6F8"
     AITER_MXFP6 = "AITER MXFP6"
     AITER_F6F6 = "AITER F6F6"
     AITER_F6F4 = "AITER F6F4"
@@ -50,6 +51,7 @@ class AttentionBackendType(Enum):
     AITER_FP8_SPARGE = "AITER FP8 Sparge"
     AITER_MXFP8_SPARGE = "AITER MXFP8 Sparge"
     AITER_F8F6_SPARGE = "AITER F8F6 Sparge"
+    AITER_F6F8_SPARGE = "AITER F6F8 Sparge"
     AITER_MXFP6_SPARGE = "AITER MXFP6 Sparge"
     AITER_F6F4_SPARGE = "AITER F6F4 Sparge"
     AITER_MXFP4_SPARGE = "AITER MXFP4 Sparge"
@@ -60,6 +62,7 @@ class AttentionBackendType(Enum):
     AITER_FP8_SOL = "AITER FP8 Sol"
     AITER_MXFP8_SOL = "AITER MXFP8 Sol"
     AITER_F8F6_SOL = "AITER F8F6 Sol"
+    AITER_F6F8_SOL = "AITER F6F8 Sol"
     AITER_MXFP6_SOL = "AITER MXFP6 Sol"
     AITER_F6F6_SOL = "AITER F6F6 Sol"
     AITER_F6F4_SOL = "AITER F6F4 Sol"
@@ -164,6 +167,22 @@ EXACT_KV_TOKENS_KEY = "exact_kv_tokens"
 # The query-side counterpart, a (seqlen_q,) bool mask: a backend that selects KV blocks computes
 # every block exactly for the query rows it flags.
 EXACT_Q_TOKENS_KEY = "exact_q_tokens"
+# attention_kwargs key of a self-attention call's AttentionWindow.
+ATTENTION_WINDOW_KEY = "attention_window"
+
+
+@dataclass(frozen=True)
+class AttentionWindow:
+    """Attend to the tokens at most ``half`` positions away, and to and from the first ``text`` tokens.
+
+    ``half`` is a 0-d CPU tensor: it changes between steps, and a compiled block must not guard on it.
+    A frozen dataclass (not a tuple/NamedTuple) so FSDP1's recursive forward-kwarg device transfer
+    leaves ``half`` on the CPU instead of moving it to the GPU and synchronizing on every call.
+    A kernel may widen the window to its tiles.
+    """
+
+    half: torch.Tensor
+    text: int = 0
 
 
 @dataclass
@@ -269,6 +288,10 @@ class Spec:
     # Applies attention_kwargs["attn_mask"] directly, independent of key packing.
     applies_attn_mask: bool = False
 
+    # When this backend can attend within attention_kwargs[ATTENTION_WINDOW_KEY]. Config validation
+    # reports the unmet reason.
+    windowed: Requirement = NEVER
+
     # Which calls the kernel can serve -- head dim, causality, varlen packing,
     # dropout, self- vs cross-attention. Enforced by run() before dispatch, so
     # an unsupported call raises with a reason instead of computing something
@@ -367,6 +390,11 @@ class Spec:
         """Why this backend cannot serve this particular call, or None."""
         if call.varlen is None and call.attention_kwargs.get("attn_mask") is not None and not self.applies_attn_mask:
             return "does not apply attn_mask without packed keys"
+        if call.attention_kwargs.get(ATTENTION_WINDOW_KEY) is not None:
+            if self.windowed is NEVER:
+                return "does not serve an attention window"
+            if call.varlen is not None or call.is_causal or call.needs_lse or call.ring_world_size > 1:
+                return "serves no packed keys, causal mask or softmax statistics with an attention window"
         return self.accepts.unmet(query, key, value, call)
 
     def validate(self, runtime_config) -> None:

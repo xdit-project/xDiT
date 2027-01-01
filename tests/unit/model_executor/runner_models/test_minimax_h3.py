@@ -446,6 +446,52 @@ def test_sol_prepares_the_refiner_and_the_video_order_before_compile(monkeypatch
     assert model.pipe.transformer.curve_order_video is prepared
 
 
+@pytest.mark.parametrize("cudagraphs", [False, True])
+def test_compiled_transformer_marks_a_graph_step_per_call_under_cuda_graphs(monkeypatch, cudagraphs):
+    """Under CUDA graphs every denoising step replays one recording, so its output must leave the
+    graph pool before the next replay reuses it."""
+    from xfuser.model_executor.models.runner_models import minimax_h3 as minimax_h3_runner
+
+    marks = []
+    monkeypatch.setattr(torch.compiler, "cudagraph_mark_step_begin", lambda: marks.append(1))
+    pool = torch.zeros(3)
+
+    def original_forward(hidden_states, timestep=None):
+        raise AssertionError("the compiled forward runs instead")
+
+    forward = minimax_h3_runner._wrap_compiled_forward(
+        SimpleNamespace(), original_forward, lambda hidden_states, timestep=None: (pool,), cudagraphs=cudagraphs
+    )
+    (first,) = forward(torch.ones(3))
+    (second,) = forward(torch.ones(3))
+
+    assert len(marks) == (2 if cudagraphs else 0)
+    assert (first.data_ptr() == pool.data_ptr()) is not cudagraphs
+    assert torch.equal(first, second)
+
+
+@pytest.mark.parametrize("fully_shard_degree, schedule, steps", [(1, False, 3), (1, True, None), (2, False, None)])
+def test_graph_recording_call_runs_the_warmup_steps_where_steps_are_marked(
+    monkeypatch, fully_shard_degree, schedule, steps
+):
+    from xfuser.model_executor.models.runner_models import base_model
+    from xfuser.model_executor.models.runner_models import minimax_h3 as minimax_h3_runner
+
+    runtime = SimpleNamespace(has_attention_schedule=lambda: schedule)
+    monkeypatch.setattr(minimax_h3_runner, "get_runtime_state", lambda: runtime)
+    monkeypatch.setattr(base_model, "log", lambda *args, **kwargs: None)
+    model = object.__new__(minimax_h3_runner.xFuserMiniMaxH3Model)
+    model.config = SimpleNamespace(
+        use_torch_compile=True, warmup_calls=0, batch_size=None, fully_shard_degree=fully_shard_degree
+    )
+    model._records_cudagraphs = lambda: True
+    calls = []
+    model._run_timed_pipe = lambda args: (calls.append(args["num_inference_steps"]), 0.0)
+
+    assert model._warmup_cudagraph_capture({"num_inference_steps": 50})
+    assert calls == [50 if steps is None else steps]
+
+
 def test_minimax_h3_accepts_sol_backends_where_h3_image_does_not(monkeypatch):
     from xfuser import xFuserArgs
     from xfuser.core.attention import registry as attention_registry
@@ -2096,21 +2142,27 @@ def test_minimax_h3_compile_preserves_forward_signature(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("runner", "rdna4", "transformer_mode", "vae_mode"),
+    ("runner", "rdna4", "transport", "transformer_mode", "vae_mode"),
     [
-        ("xFuserMiniMaxH3Model", False, "reduce-overhead", "reduce-overhead"),
-        ("xFuserMiniMaxH3Model", True, "default", "default"),
-        ("xFuserFastH3Model", False, "default", "reduce-overhead"),
+        ("xFuserMiniMaxH3Model", False, "default", "reduce-overhead", "reduce-overhead"),
+        ("xFuserMiniMaxH3Model", True, "default", "default", "default"),
+        ("xFuserFastH3Model", False, "default", "default", "reduce-overhead"),
+        # Host-issued FlyDSL exchanges would split the transformer's graphs at every attention.
+        ("xFuserMiniMaxH3Model", False, "flydsl", "default", "reduce-overhead"),
     ],
 )
 def test_minimax_h3_picks_the_transformer_and_vae_decoder_modes_separately(
-    monkeypatch, runner, rdna4, transformer_mode, vae_mode
+    monkeypatch, runner, rdna4, transport, transformer_mode, vae_mode
 ):
     """The video VAE decoder reads graph outputs across calls, so its graphs need a step mark per call."""
+    from xfuser.config.ulysses_a2a import UlyssesA2AConfig
+    from xfuser.core.distributed import runtime_state
     from xfuser.envs import PACKAGES_CHECKER
     from xfuser.model_executor.models.runner_models import minimax_h3
 
     _patch_minimax_runtime_state(monkeypatch)
+    config = SimpleNamespace(ulysses_a2a=UlyssesA2AConfig(transport))
+    monkeypatch.setattr(runtime_state, "_RUNTIME", SimpleNamespace(runtime_config=config))
     monkeypatch.setattr(PACKAGES_CHECKER, "_on_rdna4", lambda: rdna4)
     modes = []
     monkeypatch.setattr(minimax_h3.torch, "compile", lambda fn, **kwargs: modes.append(kwargs["mode"]) or fn)

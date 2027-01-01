@@ -47,6 +47,9 @@ def _inputs(seq_len, heads, *, row_pad=0, weight_dtype=torch.float32):
 
 
 def _reference(qkv, attn, rotary, world):
+    # The model holds FLUX.3's QK norms in fp32 (diffusers' _keep_in_fp32_modules). A bf16 weight
+    # upcasts exactly, and with an fp32 weight torch.rms_norm runs its fused kernel.
+    attn = SimpleNamespace(norm_q=copy.deepcopy(attn.norm_q).float(), norm_k=copy.deepcopy(attn.norm_k).float())
     q, k, v = (x.unflatten(-1, (-1, HEAD_DIM)) for x in qkv.chunk(3, dim=-1))
     q, k, v = xFuserFlux3AttnProcessor._norm_rope(attn, q, k, v, rotary)
     return ulysses.pack_group([ulysses.pieces_from_grouped(x, world) for x in (q, k, v)])

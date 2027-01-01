@@ -23,9 +23,7 @@ def _declared_components(model):
     """The encoders with FP8 targets, in declaration order and without repeats."""
 
     entries = model.settings.fp8_text_encoder_module_list or ()
-    return tuple(
-        dict.fromkeys(entry.partition(".")[0] for entry in entries if "." in entry)
-    )
+    return tuple(dict.fromkeys(entry.partition(".")[0] for entry in entries if "." in entry))
 
 
 def plan_text_encoders(loader, existing_quantization_config=None):
@@ -39,7 +37,7 @@ def plan_text_encoders(loader, existing_quantization_config=None):
     ledger = loader.quantization_ledger
     replicated_meta = loader.replicated_broadcast_load()
     fsdp_meta = False if replicated_meta else loader.fsdp_meta_load()
-    adapter = loader.backends.fp8_adapter_for_contract()
+    adapter = loader.backends.text_encoder_fp8
 
     component_configs = {}
     if adapter is not None:
@@ -54,11 +52,7 @@ def plan_text_encoders(loader, existing_quantization_config=None):
             # That is what lets TorchAO quantize a text encoder on the FSDP meta path at all: the
             # objection below is to converting a layout after wrapping, which this never does.
             if fsdp_meta and loader.will_fill_blockwise(component_name):
-                wrap_attrs = tuple(
-                    model.settings.fsdp_strategy.get(component_name, {}).get(
-                        "wrap_attrs", ()
-                    )
-                )
+                wrap_attrs = tuple(model.settings.fsdp_strategy.get(component_name, {}).get("wrap_attrs", ()))
                 # Same bookkeeping the transformer's blockwise route records, so the post-load
                 # walk knows these targets were already quantized during the fill.
                 record_blockwise_ownership(
@@ -67,35 +61,27 @@ def plan_text_encoders(loader, existing_quantization_config=None):
                     component_name,
                     targets,
                     wrap_attrs,
-                    blockwise_transformer_descriptor(
-                        adapter, component_name, targets, wrap_attrs
-                    ),
+                    blockwise_transformer_descriptor(adapter, component_name, targets, wrap_attrs),
                 )
                 continue
             # Existing meta layouts only mirror AITER's plain fp8+scale representation.
             # Replicated TorchAO falls back after broadcast; memory-efficient FSDP rejects
             # that layout-changing fallback.
-            stream_quant = not (replicated_meta or fsdp_meta) or (
-                adapter.backend.value == "aiter"
-            )
+            stream_quant = not (replicated_meta or fsdp_meta) or (adapter.backend.value == "aiter")
             prepared = prepare_text_encoder_fp8_load(
                 adapter,
                 component_name=component_name,
                 targets=targets,
                 stream_quant=stream_quant,
                 supports_post_load=not fsdp_meta,
-                model_factory=lambda name=component_name: (
-                    loader.build_meta_component(name, fp8=False)
-                ),
+                model_factory=lambda name=component_name: loader.build_meta_component(name, fp8=False),
             )
             log(prepared.descriptor.log_message())
             # Only the FP8 half: a text encoder never appears in the FP4 or INT8 module lists
             # the format-agnostic walks iterate.
             ledger.describe(component_name, fp8=True, any_format=False)
             if prepared.descriptor.materialization_mode == "streaming":
-                ledger.record_streamed(
-                    component_name, targets, fp8=True, any_format=False
-                )
+                ledger.record_streamed(component_name, targets, fp8=True, any_format=False)
             if prepared.quantization_config is not None:
                 component_configs[component_name] = prepared.quantization_config
 

@@ -1,8 +1,11 @@
 """Feature-gated MoRI fused all-to-all integration for Wan USP."""
 
 import ctypes
+import hashlib
+import importlib
 import inspect
 import socket
+from dataclasses import replace
 
 import torch
 import torch.distributed as dist
@@ -11,7 +14,7 @@ from xfuser.core.attention.backends.aiter_mha_v4.attention_a2a import (
     fake_packed_raw_outputs,
     packed_output_views,
 )
-from xfuser.logger import init_logger
+from xfuser.logger import init_logger, warn_once
 
 try:
     from torch._higher_order_ops.effects import (
@@ -29,13 +32,15 @@ try:
 except (AttributeError, ImportError):
     has_side_effect = None
 
-from xfuser.config.attention_a2a import AttentionA2AConfig, attention_a2a_profiles_for_arch
+from xfuser.config.attention_a2a import AttentionA2AConfig, attention_a2a_profiles_for_arch, sol_input_recipe
 from xfuser.config.attention_a2a_codecs import (
     E4M3_EXTERNAL_SCALE,
     MXFP4,
+    OUTPUT_CODEC_ARCHS,
     OUTPUT_CODECS,
     e4m3_external_scale_from_amax,
 )
+from xfuser.core.attention.requirements import device_arch
 
 logger = init_logger(__name__)
 
@@ -212,6 +217,23 @@ def _consume_input_collective_wait(input):
     return input
 
 
+_LOWERING_CACHE_TAG_PREFIX = "xfuser-attention-a2a-lowering-"
+
+
+def _tag_compile_caches_with_lowering(source):
+    """Key Inductor's compile caches on the Tier-2 lowering's source, which they do not cover.
+
+    Without it a graph compiled under an earlier lowering is reused as is. Tags set by the user stay.
+    """
+    tags = [
+        tag
+        for tag in torch.compiler.config.cache_key_tag.split(",")
+        if tag and not tag.startswith(_LOWERING_CACHE_TAG_PREFIX)
+    ]
+    tags.append(_LOWERING_CACHE_TAG_PREFIX + hashlib.sha256(source.encode()).hexdigest()[:16])
+    torch.compiler.config.cache_key_tag = ",".join(tags)
+
+
 def _register_input_collective():
     from torch._inductor import config, ir
     from torch._inductor.lowering import (
@@ -219,6 +241,7 @@ def _register_input_collective():
         constrain_to_fx_strides,
         register_lowering,
     )
+    from torch._inductor.virtualized import V
 
     config.reorder_for_compute_comm_overlap = True
     lib = torch.library.Library("xfuser", "FRAGMENT")
@@ -309,6 +332,9 @@ def _register_input_collective():
             valid_kv_len,
             group_name,
         )
+        # The outputs alias AITER's double-buffered receive buffers, which peers rewrite for the
+        # trio two submits later while Inductor still considers them free for its own buffers.
+        V.graph.never_reuse_buffers.update(output.get_name() for output in outputs)
         return [ir.TensorBox.create(output) for output in outputs]
 
     @register_lowering(wait_op, type_promotion_kind=None)
@@ -320,6 +346,7 @@ def _register_input_collective():
         ir._WaitKernel.create_wait(wait_kernel_op, input)
         return input
 
+    _tag_compile_caches_with_lowering(inspect.getsource(_register_input_collective))
     return lib
 
 
@@ -341,17 +368,22 @@ def _prepare_attention_a2a_packed_launcher():
         _ATTENTION_A2A_SOL_LAUNCHER = sol_attention_a2a_packed
 
 
-def _check_attention_output_a2a_contract():
-    from aiter.ops.flydsl.attention_output_a2a_intranode import (
-        ATTENTION_OUTPUT_A2A_CODECS,
-        PackedAttentionOutputResult,
-    )
+def _check_attention_output_a2a_contract(arch):
+    output_a2a = importlib.import_module("aiter.ops.flydsl.attention_output_a2a_intranode")
 
-    if getattr(PackedAttentionOutputResult, "_fields", ()) != ("payload", "scale"):
+    if getattr(output_a2a.PackedAttentionOutputResult, "_fields", ()) != ("payload", "scale"):
         raise RuntimeError("installed AITER has an incompatible attention-output A2A result")
-    missing = sorted(set(OUTPUT_CODECS) - set(ATTENTION_OUTPUT_A2A_CODECS))
+    # AITER that does not list the codecs each architecture serves runs only e4m3 on gfx942.
+    served = getattr(
+        output_a2a,
+        "ATTENTION_OUTPUT_A2A_ARCH_CODECS",
+        {"gfx942": ("e4m3",), "gfx950": output_a2a.ATTENTION_OUTPUT_A2A_CODECS},
+    ).get(arch, ())
+    missing = [codec for codec in OUTPUT_CODECS if arch in OUTPUT_CODEC_ARCHS[codec] and codec not in served]
     if missing:
-        raise RuntimeError("installed AITER lacks attention-output A2A codec(s) " + ", ".join(missing))
+        raise RuntimeError(
+            f"installed AITER does not serve attention-output A2A codec(s) {', '.join(missing)} on {arch}"
+        )
 
 
 def _preflight_attention_a2a_input(config: AttentionA2AConfig, arch: str) -> None:
@@ -398,11 +430,13 @@ def preflight_attention_a2a(config: AttentionA2AConfig) -> None:
         if config.enabled:
             _preflight_attention_a2a_input(config, arch)
         if config.output_enabled:
-            if arch != "gfx950":
-                raise RuntimeError("the Attention A2A output hop requires gfx950")
-            _check_attention_output_a2a_contract()
+            if not any(arch in archs for archs in OUTPUT_CODEC_ARCHS.values()):
+                raise RuntimeError(f"the Attention A2A output hop requires gfx942 or gfx950, found {arch}")
+            _check_attention_output_a2a_contract(arch)
         required_mori = (
-            "shmem_torch_process_group_init",
+            "shmem_get_unique_id",
+            "shmem_init_attr",
+            "MORI_SHMEM_INIT_WITH_UNIQUEID",
             "mori_shmem_create_tensor",
             "shmem_finalize",
         )
@@ -430,8 +464,14 @@ def preflight_attention_a2a(config: AttentionA2AConfig) -> None:
 def configure_attention_a2a(
     config: AttentionA2AConfig,
     attention_backend=None,
+    *,
+    hybrid_schedule: bool = False,
 ) -> None:
-    """Install the process policy and select its initial backend recipe."""
+    """Install the process policy and select its initial backend recipe.
+
+    With ``hybrid_schedule``, ``attention_backend`` only stands in until the schedule's first step, so
+    ``auto`` accepts one that no hop serves. Otherwise it is the run's backend and has to be served.
+    """
     global _ATTENTION_A2A_POLICY
     global _ATTENTION_A2A_TIER2_ENABLED
     global _ATTENTION_A2A_TIER2_REASON
@@ -489,16 +529,39 @@ def configure_attention_a2a(
         _activate_attention_a2a_config(AttentionA2AConfig() if config.enabled else config)
         return
     try:
-        resolved = config.resolve_for_backend(attention_backend)
+        resolved = resolve_attention_a2a_backend(config, attention_backend)
     except ValueError:
         # A hybrid schedule installs its first concrete backend immediately
         # before the first denoising step. The initialization backend itself is
-        # not part of that schedule.
-        if not config.is_auto:
+        # not part of that schedule, whose backends set_attention_schedule checks.
+        if not (config.is_auto and hybrid_schedule):
             raise
         _activate_attention_a2a_config(AttentionA2AConfig())
         return
     _activate_attention_a2a_config(resolved)
+
+
+def resolve_attention_a2a_backend(policy, attention_backend):
+    """The hops ``policy`` runs for ``attention_backend`` with this AITER.
+
+    ``policy.resolve_for_backend``, or its output hop alone where the backend's Sol-Attn row cannot
+    consume the input hop's operands (a row with an MXFP4 or MXFP6 operand needs an
+    mha_v4_sol_prequantized that serves it). That holds under ``auto`` with the output hop; any
+    other policy has no hop left and raises ValueError."""
+    resolved = policy.resolve_for_backend(attention_backend)
+    recipe = sol_input_recipe(attention_backend) if resolved.enabled else None
+    if recipe is None:
+        return resolved
+    from xfuser.core.attention.sparsity.sol import sol_attn_prequantized_unavailable
+
+    reason = sol_attn_prequantized_unavailable(recipe)
+    if reason is None:
+        return resolved
+    name = attention_backend.name.lower() if hasattr(attention_backend, "name") else str(attention_backend)
+    if policy.is_auto and resolved.output_enabled:
+        warn_once(logger, "[ATTENTION_A2A] %s keeps the output hop alone: %s", name, reason)
+        return replace(resolved, profile="none", hadamard="auto")
+    raise ValueError(f"Attention A2A input hop for {name}: {reason}")
 
 
 def _clear_hip_error_left_by(what: str) -> None:
@@ -574,8 +637,7 @@ def activate_attention_a2a_backend(attention_backend) -> None:
         return
     if _INPUT_PENDING:
         raise RuntimeError("cannot switch Attention A2A recipe while Q/K/V roles are pending")
-    resolved = _ATTENTION_A2A_POLICY.resolve_for_backend(attention_backend)
-    _activate_attention_a2a_config(resolved)
+    _activate_attention_a2a_config(resolve_attention_a2a_backend(_ATTENTION_A2A_POLICY, attention_backend))
 
 
 def _activate_attention_a2a_config(config: AttentionA2AConfig) -> None:
@@ -731,7 +793,7 @@ def launch_attention_a2a_sol(
     *,
     recipe,
 ):
-    """Call the Sol-Attn launcher resolved during A2A preflight, on ``recipe``'s per-tensor row."""
+    """Call the Sol-Attn launcher resolved during A2A preflight, on ``recipe``'s row."""
     launcher = _ATTENTION_A2A_SOL_LAUNCHER
     if launcher is None:
         raise RuntimeError("Attention A2A Sol-Attn launcher was not initialized")
@@ -952,7 +1014,12 @@ def _init_mori(group, ranks):
     # non-members need not participate in subgroup creation.
     _MORI_CPU_GROUP = dist.new_group(ranks=list(ranks), backend="gloo", use_local_synchronization=True)
     torch._C._distributed_c10d._register_process_group("mori", _MORI_CPU_GROUP)
-    ms.shmem_torch_process_group_init("mori")
+    # ms.shmem_torch_process_group_init broadcasts the unique id from global rank 0, which
+    # the Ulysses groups of the second CFG-parallel half do not hold.
+    rank = dist.get_rank(_MORI_CPU_GROUP)
+    unique_id = [ms.shmem_get_unique_id() if rank == 0 else None]
+    dist.broadcast_object_list(unique_id, src=dist.get_global_rank(_MORI_CPU_GROUP, 0), group=_MORI_CPU_GROUP)
+    ms.shmem_init_attr(ms.MORI_SHMEM_INIT_WITH_UNIQUEID, rank, dist.get_world_size(_MORI_CPU_GROUP), unique_id[0])
     _MORI_GROUP_KEY = group_key
 
 
@@ -1294,11 +1361,16 @@ def _get_output_op(group, rank, shape, device, codec):
 
 
 def _e4m3_destination_scales(output, world_size, group):
-    """Descales of every destination's full attention output, as its TorchAO projection computes them."""
+    """Descales of every destination's full attention output, as TorchAO's per-tensor quantization computes them.
+
+    AITER writes the device's native E4M3, which TorchAO also quantizes to: E4M3FNUZ on gfx942.
+    A projection with per-row scales applies its destination's descale to every row.
+    """
     b, s, h_local, d = output.shape
     amax = output.view(b, world_size, s // world_size, h_local, d).abs().amax(dim=(0, 2, 3, 4))
     dist.all_reduce(amax, op=dist.ReduceOp.MAX, group=group)
-    return e4m3_external_scale_from_amax(amax)
+    float8_dtype = torch.float8_e4m3fnuz if "gfx942" in device_arch() else torch.float8_e4m3fn
+    return e4m3_external_scale_from_amax(amax, float8_dtype)
 
 
 def fused_a2a_output(output, group, rank, codec):

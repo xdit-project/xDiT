@@ -1,3 +1,5 @@
+import math
+
 import torch
 from typing import Optional, Union, Dict, Any, Tuple
 
@@ -8,7 +10,10 @@ from diffusers.models.modeling_outputs import Transformer2DModelOutput
 
 from xfuser.model_executor.layers.usp import (
     USP,
+    _ft_c_output_all_to_all,
     attention,
+    output_hop_codec,
+    output_hop_projected,
     usp_fused_a2a_input_k,
     usp_fused_a2a_input_q,
     usp_fused_a2a_input_v,
@@ -18,9 +23,11 @@ from xfuser.core.distributed.attention_a2a import (
     fused_a2a_pad_multiple,
     get_fused_a2a_hadamard_placement,
     get_fused_a2a_mode,
+    get_fused_a2a_profile,
     use_fused_a2a_interleave,
     use_fused_a2a_output,
 )
+from xfuser.config.attention_a2a import sol_input_recipe
 from xfuser.core.distributed.fp8_comms import register_fp8_comms_eligible_modules
 from xfuser.core.distributed import (
     get_sequence_parallel_world_size,
@@ -39,16 +46,146 @@ from xfuser.core.vsa_attention import jenga_scheduled_drop_rate
 from xfuser.model_executor.layers.fused_qk_norm_rope_wan_flydsl import (
     fused_qk_norm_rope,
     fused_qk_norm_rope_packed,
+    fused_qk_norm_rope_quant_packed,
+    serves_fp8,
     wan_flydsl_hadamard,
     has_flydsl,
 )
 from xfuser.model_executor.layers import usp_sdma
+from xfuser.core.attention.requirements import device_arch
+from xfuser.model_executor.layers.aiter_int8_linear import xFuserAiterInt8Linear
+from xfuser.model_executor.layers.monokernel import (
+    MONOKERNEL_HADAMARD,
+    POST_ATTENTION_ROWS_MULTIPLE,
+    ROWS_MULTIPLE,
+    monokernel_profiles,
+    require_monokernel,
+    rope_tables,
+)
+from xfuser.model_executor.layers.mxfp6_linear import xFuserMXFP6Linear
 
 env_info = PACKAGES_CHECKER.get_packages_info()
 
 
+def monokernel_qkv_gemm(qkv) -> Optional[str]:
+    """The host GEMM of the pre-attention monokernel for a fused Q/K/V projection, or None if it has none."""
+    if isinstance(qkv, xFuserAiterInt8Linear) and hasattr(qkv, "weight_int8"):
+        return "int8"
+    if isinstance(qkv, xFuserMXFP6Linear) and hasattr(qkv, "weight_packed_host"):
+        return "a6w6"
+    return None
+
+
+def _monokernel_qkv_refusal(where: str, attn: WanAttention) -> str:
+    projection = getattr(attn, "to_qkv", None)
+    found = f"a fused {type(projection).__name__}" if projection is not None else f"{type(attn.to_q).__name__} Q/K/V"
+    return (
+        f"--pre_attention_monokernel needs a fused AITER INT8 or MXFP6 Q/K/V projection in every "
+        f"self-attention, and {where} has {found}: use --gemm_quantization fp6, or int8 where the model supports it. "
+        "Attention A2A runs other GEMMs: drop --pre_attention_monokernel and keep --attention_a2a auto"
+    )
+
+
+def require_monokernel_qkv(transformer: torch.nn.Module, name: str) -> None:
+    """Raise where a self-attention of ``transformer`` gives the pre-attention monokernel no host GEMM."""
+    for path, module in transformer.named_modules():
+        if isinstance(module, WanAttention) and not module.is_cross_attention:
+            if monokernel_qkv_gemm(getattr(module, "to_qkv", None)) is None:
+                raise ValueError(_monokernel_qkv_refusal(f"{name}.{path}", module))
+
+
+def sp_pad_multiple(sp_world_size: int, attention_a2a: bool, pre_attention: bool, post_attention: bool) -> int:
+    """The multiple the global sequence is padded to before it is split into the ranks' chunks:
+    whole tiles of Attention A2A's layout per rank, 128-row tiles for the pre-attention
+    monokernel, and 256-row blocks when the post-attention monokernel also runs."""
+    multiple = fused_a2a_pad_multiple(sp_world_size) if attention_a2a else sp_world_size
+    if pre_attention:
+        rows = POST_ATTENTION_ROWS_MULTIPLE if post_attention else ROWS_MULTIPLE
+        multiple = math.lcm(multiple, sp_world_size * rows)
+    return multiple
+
+
+def _norm_affine(norm, mul, add):
+    """A LayerNorm's own affine folded into the following per-channel ``* mul + add``."""
+    weight, bias = getattr(norm, "weight", None), getattr(norm, "bias", None)
+    if weight is None:
+        return mul, add
+    bias = 0.0 if bias is None else bias.float()
+    return weight.float() * mul, bias * mul + add
+
+
+def fused_block_forward(self, hidden_states, encoder_hidden_states, temb, rotary_emb):
+    """WanTransformerBlock.forward with its residual + LayerNorm sites straight into the next
+    GEMM's MXFP6 A (--post_attention_monokernel): norm1 + modulation into the pre-attention
+    monokernel, norm2 into the cross-attention Q projection, norm3 + modulation into the
+    fused FFN (``layers/fused_norms.py``). The three residuals run in GEMM epilogues: the
+    self-attention output projection's (with the post-attention monokernel; otherwise in
+    torch), the cross-attention output projection's and FFN down's; the cross-attention
+    Q projection's bias runs in its epilogue too."""
+    if temb.ndim == 4 or hidden_states.shape[0] != 1 or isinstance(self.norm2, torch.nn.Identity):
+        return self._unfused_forward(hidden_states, encoder_hidden_states, temb, rotary_emb)
+    from xfuser.model_executor.layers.fused_ffn import fused_ffn_prequantized
+
+    # The six AdaLN vectors in one kernel, each consumer taking a contiguous [D] row.
+    shift_msa, scale_msa, gate_msa, c_shift_msa, c_scale_msa, c_gate_msa = torch.ops.xfuser.adaln_modulation(
+        self.scale_shift_table, temb
+    ).unbind(0)
+
+    def flat(t):
+        return t.reshape(-1)
+
+    ones = torch.ones_like(flat(gate_msa))
+    zeros = torch.zeros_like(ones)
+
+    def modulated_norm(norm, x, scale, shift):
+        """MXFP6 A of norm(x) * (1 + scale) + shift; the kernel adds the 1 when the norm has no affine."""
+        if getattr(norm, "weight", None) is None:
+            return torch.ops.xfuser.norm_quant(x, flat(scale), flat(shift), norm.eps, True)
+        mul, add = _norm_affine(norm, 1 + flat(scale), flat(shift))
+        return torch.ops.xfuser.norm_quant(x, mul, add, norm.eps)
+
+    # 1. Self-attention: norm1 + modulation -> the monokernel's MXFP6 input.
+    a1 = modulated_norm(self.norm1, hidden_states, scale_msa, shift_msa)
+    # The gated residual comes back with the output (in the post-attention monokernel's epilogue).
+    hidden_states = self.attn1.processor(
+        self.attn1,
+        hidden_states,
+        None,
+        None,
+        rotary_emb,
+        prequantized=a1,
+        residual_gate=(hidden_states, flat(gate_msa)),
+    )
+
+    # 2. Cross-attention: norm2 -> the Q projection's MXFP6 input.
+    weight, bias = getattr(self.norm2, "weight_fp32", None), getattr(self.norm2, "bias_fp32", None)
+    if weight is not None and bias is not None:
+        a2, s2 = torch.ops.xfuser.norm_quant(hidden_states, weight, bias, self.norm2.eps)
+    else:
+        mul, add = _norm_affine(self.norm2, ones, zeros)
+        a2, s2 = torch.ops.xfuser.norm_quant(hidden_states, mul, add, self.norm2.eps)
+    # The residual comes back with the output (in the output projection's epilogue).
+    hidden_states = self.attn2.processor(
+        self.attn2,
+        hidden_states,
+        encoder_hidden_states,
+        None,
+        None,
+        prequantized=(a2, s2),
+        residual_gate=(hidden_states, None),
+    )
+
+    # 3. Feed-forward: norm3 + modulation -> the fused FFN's MXFP6 input.
+    a3, s3 = modulated_norm(self.norm3, hidden_states, c_scale_msa, c_shift_msa)
+    # The FFN's gated residual runs in FFN down's epilogue.
+    return fused_ffn_prequantized(self.ffn, a3, s3, hidden_states, residual=hidden_states, gate=flat(c_gate_msa))
+
+
 @xFuserAttentionProcessorRegister.register(WanAttnProcessor)
 class xFuserWanAttnProcessor(WanAttnProcessor):
+    # --text_kv_cache sets it on the cross-attention processors whose modules it registered.
+    text_kv_cache = False
+
     def __init__(
         self,
         use_ulysses_parallel_attention: bool = True,
@@ -66,9 +203,34 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         # the I2V image-context sub-call below are dense, so they don't read it.
         self.attention_kwargs = attention_kwargs if attention_kwargs is not None else {}
 
+    def _project_query(self, attn: "WanAttention", hidden_states: torch.Tensor, prequantized=None):
+        if prequantized is None:
+            return attn.to_q(hidden_states)
+        if not isinstance(attn.to_q, xFuserMXFP6Linear):
+            raise RuntimeError("a prequantized input is for the MXFP6 cross-attention Q projection")
+        if hasattr(attn.to_q, "weight_packed_host") and attn.to_q.bias is not None:
+            from xfuser.model_executor.layers.fused_ffn import host_linear
+
+            return host_linear(attn.to_q, prequantized, hidden_states)
+        return attn.to_q.forward_prequantized(prequantized[0], prequantized[1], hidden_states.shape)
+
     def _get_qkv_projections(
-        self, attn: "WanAttention", hidden_states: torch.Tensor, encoder_hidden_states: torch.Tensor
+        self,
+        attn: "WanAttention",
+        hidden_states: torch.Tensor,
+        encoder_hidden_states: torch.Tensor,
+        prequantized=None,
     ):
+        if prequantized is not None:
+            # Cross-attention with its Q input packed (the fused block): K/V from the text.
+            if encoder_hidden_states is None:
+                raise RuntimeError("a prequantized input is for the MXFP6 cross-attention Q projection")
+            query = self._project_query(attn, hidden_states, prequantized)
+            if attn.fused_projections:
+                key, value = attn.to_kv(encoder_hidden_states).chunk(2, dim=-1)
+            else:
+                key, value = attn.to_k(encoder_hidden_states), attn.to_v(encoder_hidden_states)
+            return query, key, value
         # encoder_hidden_states is only passed for cross-attention
         if encoder_hidden_states is None:
             encoder_hidden_states = hidden_states
@@ -102,19 +264,36 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         encoder_hidden_states: Optional[torch.Tensor] = None,
         attention_mask: Optional[torch.Tensor] = None,
         rotary_emb: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
+        prequantized: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
+        residual_gate: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
     ) -> torch.Tensor:
+        """``prequantized`` (the fused block): the projection input as ``quant_mxfp6_gemm``
+        packs it; ``hidden_states`` then only gives the shape. ``residual_gate`` ``(res,
+        gate)`` (self-attention on the monokernel only): returns ``bf16(res + gate * out)``,
+        in the post-attention monokernel's epilogue when it runs."""
         if get_fused_a2a_mode() > 0 and not self.is_cross_attention:
             return self._call_attention_a2a(
                 attn,
                 hidden_states,
                 encoder_hidden_states,
                 rotary_emb,
+                prequantized,
+                residual_gate,
+            )
+        if not self.is_cross_attention and getattr(
+            get_runtime_state().runtime_config, "pre_attention_monokernel", False
+        ):
+            raise RuntimeError(
+                "--pre_attention_monokernel needs Attention A2A's input hop on every self-attention step, "
+                f"which attention backend {get_runtime_state().attention_backend} does not take"
             )
         return self._call_standard(
             attn,
             hidden_states,
             encoder_hidden_states,
             rotary_emb,
+            prequantized,
+            residual_gate,
         )
 
     def _call_standard(
@@ -123,6 +302,8 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         hidden_states: torch.Tensor,
         encoder_hidden_states: Optional[torch.Tensor],
         rotary_emb: Optional[tuple[torch.Tensor, torch.Tensor]],
+        prequantized: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
+        residual_gate: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
     ) -> torch.Tensor:
         backend = None
         if self.is_cross_attention:
@@ -135,7 +316,30 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             attn,
             encoder_hidden_states,
         )
-        query, key, value = self._get_qkv_projections(attn, hidden_states, encoder_hidden_states)
+        if self.text_kv_cache and self.is_cross_attention and encoder_hidden_states is not None and rotary_emb is None:
+            # --text_kv_cache: the text K (normalized) and V are the same every step.
+            from xfuser.model_executor.layers.cross_kv_cache import cached_kv
+
+            query = self._project_query(attn, hidden_states, prequantized)
+            key, value = cached_kv(attn, encoder_hidden_states)
+            query = attn.norm_q(query).unflatten(2, (attn.heads, -1))
+            key = key.unflatten(2, (attn.heads, -1))
+            value = value.unflatten(2, (attn.heads, -1))
+            hidden_states_img = self._call_i2v_attention(
+                attn, query, encoder_hidden_states_img, backend, activation_dtype
+            )
+            hidden_states = self.attention_function(
+                query.transpose(1, 2),
+                key.transpose(1, 2),
+                value.transpose(1, 2),
+                backend=backend,
+                attention_kwargs=self.attention_kwargs,
+                head_balance_layer=attn,
+                attn_layer=None,
+            ).transpose(1, 2)
+            return self._finish_attention(attn, hidden_states, activation_dtype, hidden_states_img, residual_gate)
+
+        query, key, value = self._get_qkv_projections(attn, hidden_states, encoder_hidden_states, prequantized)
 
         # Collapse norm_q -> norm_k -> apply_rotary_emb(q) -> apply_rotary_emb(k)
         # into a single FlyDSL kernel: inductor cannot fuse RoPE into the norm
@@ -184,6 +388,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             hidden_states,
             activation_dtype,
             hidden_states_img,
+            residual_gate,
         )
 
     def _call_attention_a2a(
@@ -192,6 +397,8 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         hidden_states: torch.Tensor,
         encoder_hidden_states: Optional[torch.Tensor],
         rotary_emb: Optional[tuple[torch.Tensor, torch.Tensor]],
+        prequantized: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
+        residual_gate: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
     ) -> torch.Tensor:
         if self.attention_function is not USP:
             raise RuntimeError("Attention A2A requires USP")
@@ -210,6 +417,112 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         pending = None
         interleave = use_fused_a2a_interleave() and not attn.fused_projections
 
+        if getattr(get_runtime_state().runtime_config, "pre_attention_monokernel", False):
+            qkv = getattr(attn, "to_qkv", None)
+            mono_gemm = monokernel_qkv_gemm(qkv)
+            if mono_gemm is None:
+                raise RuntimeError(_monokernel_qkv_refusal("this self-attention", attn))
+            profile = get_fused_a2a_profile()
+            if hadamard_placement not in MONOKERNEL_HADAMARD or profile not in monokernel_profiles():
+                raise RuntimeError(
+                    f"--pre_attention_monokernel cannot run Attention A2A profile {profile} with its Q/K "
+                    f"Hadamard in {hadamard_placement}; the installed AITER's monokernel writes "
+                    f"{', '.join(monokernel_profiles())} with the Hadamard in {' or '.join(MONOKERNEL_HADAMARD)}"
+                )
+            eps = attn.norm_q.eps if attn.norm_q.eps is not None else torch.finfo(torch.float32).eps
+            require_monokernel(
+                hidden_states.numel() // qkv.in_features,
+                qkv.in_features,
+                attn.heads,
+                "rms_across_heads",
+                "interleaved",
+                qkv.bias is not None,
+                hadamard_placement == "preprocess",
+                eps,
+                valid_kv_len,
+                profile,
+                mono_gemm,
+                sol_input_recipe(get_runtime_state().attention_backend),
+            )
+            # One launch: the fused Q/K/V projection with Wan's Q/K prep (RMSNorm across all
+            # heads, interleaved RoPE, the projection's bias and, with the preprocess
+            # placement, the Q/K Hadamard), the scale exchange, the profile's quantization
+            # and the input hop; then the packed MHA.
+            output_codec = output_hop_codec(attn.to_out[0]) if use_fused_a2a_output() else None
+            if mono_gemm == "a6w6":
+                weight, weight_scale = qkv.weight_packed_host, qkv.weight_scale_host
+            else:
+                if prequantized is not None:
+                    raise RuntimeError("a prequantized MXFP6 input needs the A6W6 monokernel")
+                weight, weight_scale = qkv.weight_int8, qkv.weight_scale
+            # The input packed as quant_mxfp6_gemm packs it (the fused block); hidden_states gives the shape.
+            x_packed, x_packed_scale = prequantized if prequantized is not None else (None, None)
+            tables = self.attention_kwargs.get("rope_tables")
+            if tables is None:
+                tables = rope_tables(rotary_emb[0], rotary_emb[1], qkv.out_features // (3 * attn.heads))
+            if getattr(get_runtime_state().runtime_config, "post_attention_monokernel", False) and hasattr(
+                attn.to_out[0], "weight_packed_host"
+            ):
+                # The post-attention monokernel: the output exchange and the output projection, bias included.
+                out = attn.to_out[0]
+                hidden_states = torch.ops.xfuser.monokernel_attention_projected(
+                    hidden_states.reshape(-1, qkv.in_features).contiguous(),
+                    weight,
+                    weight_scale,
+                    qkv.bias,
+                    [attn.norm_q.weight, attn.norm_k.weight],
+                    tables,
+                    attn.heads,
+                    "rms_across_heads",
+                    "interleaved",
+                    hadamard_placement == "preprocess",
+                    eps,
+                    valid_kv_len,
+                    profile,
+                    mono_gemm,
+                    out.weight_packed_host,
+                    out.weight_scale_host,
+                    out.bias_host,
+                    x_packed,
+                    x_packed_scale,
+                    *(residual_gate if residual_gate is not None else (None, None)),
+                )
+                return attn.to_out[1](hidden_states.to(activation_dtype))
+            output = torch.ops.xfuser.monokernel_attention(
+                hidden_states.reshape(-1, qkv.in_features).contiguous(),
+                weight,
+                weight_scale,
+                qkv.bias,
+                [attn.norm_q.weight, attn.norm_k.weight],
+                tables,
+                attn.heads,
+                "rms_across_heads",
+                "interleaved",
+                hadamard_placement == "preprocess",
+                eps,
+                valid_kv_len,
+                profile,
+                mono_gemm,
+                x_packed,
+                x_packed_scale,
+            )
+            if output_codec is not None:
+                hidden_states = output_hop_projected(
+                    output,
+                    projection=attn.to_out[0],
+                    codec=output_codec,
+                    logical_shape=(*hidden_states.shape[:-1], qkv.out_features // 3),
+                )
+                output = attn.to_out[1](hidden_states)
+                if residual_gate is not None:
+                    res, gate = residual_gate
+                    output = (res.float() + output * gate).type_as(res)
+                return output
+            output = _ft_c_output_all_to_all(output.transpose(1, 2)).transpose(1, 2)
+            return self._finish_attention(attn, output, activation_dtype, None, residual_gate)
+
+        if prequantized is not None:
+            raise RuntimeError("a prequantized input needs the A6W6 monokernel path (--post_attention_monokernel)")
         if interleave:
             # Submit each role on the transport stream while the next
             # projection is still running on the compute stream.
@@ -262,7 +575,8 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             if hadamard_placement == "epilogue":
                 query = wan_flydsl_hadamard(query)
                 key = wan_flydsl_hadamard(key)
-            value = value.unflatten(2, (attn.heads, -1))
+            # A fused Q/K/V projection leaves V a strided slice; the input hop reads whole rows.
+            value = value.unflatten(2, (attn.heads, -1)).contiguous()
 
         if use_fused_a2a_output():
             hidden_states = usp_attention_a2a_projected(
@@ -286,7 +600,7 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
             attention_a2a_enabled=True,
             attention_a2a_pending=pending,
         ).transpose(1, 2)
-        return self._finish_attention(attn, output, activation_dtype)
+        return self._finish_attention(attn, output, activation_dtype, None, residual_gate)
 
     def _attend_through_output_hop(self, attn: "WanAttention", query, key, value) -> torch.Tensor:
         """Self-attention whose output alone takes the Attention A2A hop, for a backend without an
@@ -339,15 +653,31 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         return output.flatten(2, 3).to(activation_dtype)
 
     @staticmethod
-    def _finish_attention(attn, hidden_states, activation_dtype, hidden_states_img=None):
+    def _finish_attention(attn, hidden_states, activation_dtype, hidden_states_img=None, residual_gate=None):
+        """``residual_gate`` ``(res, gate)``: returns ``bf16(res + gate * out)``, in the output projection's
+        epilogue when it is an MXFP6 layer in the host layout (--post_attention_monokernel)."""
         hidden_states = hidden_states.flatten(2, 3)
         hidden_states = hidden_states.to(activation_dtype)
 
         if hidden_states_img is not None:
             hidden_states = hidden_states + hidden_states_img
 
-        hidden_states = attn.to_out[0](hidden_states)
+        out = attn.to_out[0]
+        if residual_gate is not None and hasattr(out, "weight_packed_host") and out.bias is not None:
+            from xfuser.model_executor.layers.fused_ffn import host_linear
+
+            res, gate = residual_gate
+            x_2d = hidden_states.reshape(-1, hidden_states.shape[-1]).contiguous()
+            quantized = torch.ops.xfuser.mxfp6_quantize(x_2d)
+            return attn.to_out[1](host_linear(out, quantized, res, residual=res, gate=gate))
+        hidden_states = out(hidden_states)
         hidden_states = attn.to_out[1](hidden_states)
+        if residual_gate is not None:
+            res, gate = residual_gate
+            if gate is None:
+                hidden_states = res + hidden_states
+            else:
+                hidden_states = (res.float() + hidden_states * gate).type_as(res)
         return hidden_states
 
     def _qk_norm_rope_reference(
@@ -386,6 +716,16 @@ class xFuserWanAttnProcessor(WanAttnProcessor):
         return query, key, value
 
 
+def _sdma_projection(module) -> bool:
+    """Whether `module` can project Q, K or V on the Q/K-first path: an nn.Linear in BF16, or a module
+    that replaces one (a quantized GEMM, or torchao's weights in place) with whole, unsharded weights."""
+    if usp_sdma.plain_linear(module):
+        return module.weight.dtype == torch.bfloat16
+    if not all(isinstance(getattr(module, name, None), int) for name in ("in_features", "out_features")):
+        return False
+    return not any(hasattr(parameter, "placements") for parameter in module.parameters())
+
+
 @usp_sdma.sdma_processor(xFuserWanAttnProcessor)
 class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
     """xFuserWanAttnProcessor under --ulysses_a2a sdma --ulysses_sdma_overlap_qkv.
@@ -398,17 +738,18 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
 
     def sdma_qk_first(self, attn) -> bool:
         """Whether `attn`'s self-attention can take the path, as far as its modules tell: plain
-        Ulysses self-attention with BF16 nn.Linear projections and nn.RMSNorm QK norms. The
-        call checks the rest (_qk_first_eligible)."""
+        Ulysses self-attention with BF16 projections (nn.Linear or a quantized GEMM, `_sdma_projection`)
+        and nn.RMSNorm QK norms. The call checks the rest (_qk_first_eligible)."""
         if (
             self.is_cross_attention
             or self.attention_function is not USP
             or attn.add_k_proj is not None
             or getattr(attn, "fused_projections", False)
+            # There the base path's two head groups overlap more than Q/K-first's one.
+            or "gfx942" in device_arch()
         ):
             return False
-        linears = (attn.to_q, attn.to_k, attn.to_v)
-        if not all(usp_sdma.plain_linear(m) and m.weight.dtype == torch.bfloat16 for m in linears):
+        if not all(_sdma_projection(m) for m in (attn.to_q, attn.to_k, attn.to_v)):
             return False
         return all(
             isinstance(norm, torch.nn.RMSNorm) and norm.weight is not None and norm.weight.dtype == torch.bfloat16
@@ -421,17 +762,25 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
         hidden_states: torch.Tensor,
         encoder_hidden_states: Optional[torch.Tensor],
         rotary_emb: Optional[tuple[torch.Tensor, torch.Tensor]],
+        prequantized: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
+        residual_gate: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
     ) -> torch.Tensor:
-        if usp_sdma.overlap_qkv() and self._qk_first_eligible(attn, hidden_states, encoder_hidden_states, rotary_emb):
+        if (
+            prequantized is None
+            and usp_sdma.overlap_qkv()
+            and self._qk_first_eligible(attn, hidden_states, encoder_hidden_states, rotary_emb)
+        ):
             output = self._call_qk_first(attn, hidden_states, rotary_emb)
             if output is not None:
-                return self._finish_attention(attn, output.transpose(1, 2), hidden_states.dtype, None)
-        return super()._call_standard(attn, hidden_states, encoder_hidden_states, rotary_emb)
+                return self._finish_attention(attn, output.transpose(1, 2), hidden_states.dtype, None, residual_gate)
+        return super()._call_standard(
+            attn, hidden_states, encoder_hidden_states, rotary_emb, prequantized, residual_gate
+        )
 
     def _qk_first_eligible(self, attn, hidden_states, encoder_hidden_states, rotary_emb) -> bool:
         """Whether this call can send Q/K before V: plain self-attention in inference, batch one and
-        BF16 (the packed norm/RoPE producer's layout), with resident unhooked nn.Linear
-        projections and nn.RMSNorm QK norms."""
+        BF16 (the packed norm/RoPE producer's layout), with resident unhooked BF16 projections of one
+        shape and nn.RMSNorm QK norms."""
         if (
             self.is_cross_attention
             or self.attention_function is not USP
@@ -440,25 +789,23 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
             or rotary_emb is None
             or torch.is_grad_enabled()
             or getattr(attn, "fused_projections", False)
+            # `prepare` registers V's projection only where `sdma_qk_first` accepts the module.
+            or not hasattr(attn.to_v, "_xfuser_sdma_after")
         ):
             return False
         if hidden_states.device.type != "cuda" or hidden_states.dtype != torch.bfloat16 or hidden_states.shape[0] != 1:
             return False
         linears = (attn.to_q, attn.to_k, attn.to_v)
-        if not all(usp_sdma.plain_linear(module) for module in linears):
+        if not all(_sdma_projection(module) for module in linears):
             return False
-        if len({m.weight.shape for m in linears}) != 1 or attn.to_q.weight.shape[0] % attn.heads:
+        if len({(m.in_features, m.out_features) for m in linears}) != 1 or attn.to_q.out_features % attn.heads:
             return False
         for module in linears:
-            if (
-                hasattr(module.weight, "placements")
-                or module.weight.device != hidden_states.device
-                or module.weight.dtype != hidden_states.dtype
-                or module._forward_hooks
-                or module._forward_pre_hooks
-                or hasattr(module, "_hf_hook")
-            ):
+            if module._forward_hooks or module._forward_pre_hooks or hasattr(module, "_hf_hook"):
                 return False
+            for parameter in module.parameters():
+                if parameter.device != hidden_states.device:
+                    return False
         return all(
             isinstance(norm, torch.nn.RMSNorm) and norm.weight is not None and norm.weight.dtype == hidden_states.dtype
             for norm in (attn.norm_q, attn.norm_k)
@@ -470,20 +817,26 @@ class xFuserWanSdmaAttnProcessor(xFuserWanAttnProcessor):
         group = get_ulysses_parallel_group()
         world = torch.distributed.get_world_size(group)
 
-        def project_qk():
+        def project_qk(scales, dtype):
+            if scales is not None and not serves_fp8(hidden_states):
+                return None
             query, key = attn.to_q(hidden_states), attn.to_k(hidden_states)
-            return fused_qk_norm_rope_packed(query, key, attn.norm_q, attn.norm_k, *rotary_emb, attn.heads, world)
+            args = (query, key, attn.norm_q, attn.norm_k, *rotary_emb, attn.heads, world)
+            if scales is None:
+                return fused_qk_norm_rope_packed(*args)
+            return fused_qk_norm_rope_quant_packed(*args, scales, dtype)
 
         def project_v(token):
-            value = torch.ops.xfuser.sdma_ulysses_linear(token, hidden_states, attn.to_v.weight, attn.to_v.bias)
+            value = usp_sdma.after(token, attn.to_v, hidden_states)
             return value.unflatten(2, (attn.heads, -1)).transpose(1, 2)
 
         return usp_sdma.qk_first_attention(
+            attn,
             hidden_states,
             project_qk,
             project_v,
             heads=attn.heads,
-            head_dim=attn.to_q.weight.shape[0] // attn.heads,
+            head_dim=attn.to_q.out_features // attn.heads,
             backend=None,
             attention_kwargs=self.attention_kwargs,
             group=group,
@@ -538,6 +891,8 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
         # carries no SP pad.
         self._self_attn_kwargs = attention_kwargs if attention_kwargs is not None else {}
         self._self_attn_kwargs.setdefault("valid_kv_len", None)
+        # The monokernel's RoPE tables, built once per forward.
+        self._self_attn_kwargs.setdefault("rope_tables", None)
         for block in self.blocks:
             block.attn1.processor = xFuserWanAttnProcessor(attention_kwargs=self._self_attn_kwargs)
             block.attn2.processor = xFuserWanAttnProcessor(
@@ -558,6 +913,38 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
         self._sp_pad = {"local_rows": 0}
         for block in self.blocks:
             block.register_forward_hook(zero_sp_pad_rows_hook(self._sp_pad))
+        self._text_kv_cache = False
+
+    def use_post_attention_monokernel(self, text_kv_cache: bool = False) -> None:
+        """--post_attention_monokernel: every block runs ``fused_block_forward`` and its FFN the fused
+        FFN. ``text_kv_cache`` (--text_kv_cache) also registers each cross-attention with the text K/V
+        cache, which keys on the text states this forward keeps per prompt."""
+        import types
+
+        # fused_norms registers xfuser::adaln_modulation and xfuser::norm_quant, which
+        # fused_block_forward calls.
+        from xfuser.model_executor.layers import cross_kv_cache, fused_norms  # noqa: F401
+        from xfuser.model_executor.layers.fused_ffn import fused_ffn_forward
+
+        for block in self.blocks:
+            ffn = block.ffn
+            ffn._unfused_forward = ffn.forward
+            ffn.forward = types.MethodType(fused_ffn_forward, ffn)
+            block._unfused_forward = block.forward
+            block.forward = types.MethodType(fused_block_forward, block)
+            if text_kv_cache:
+                cross_kv_cache.register(block.attn2)
+                block.attn2.processor.text_kv_cache = True
+        self._text_kv_cache = text_kv_cache
+
+    def keep_fp32_norm_weights(self) -> None:
+        """--post_attention_monokernel, once the weights are loaded: each block's norm2 weight and bias also in
+        FP32 as ``norm_quant`` takes them (``weight_fp32``, ``bias_fp32``), buffers that move with the module."""
+        for block in self.blocks:
+            for name in ("weight", "bias"):
+                value = getattr(block.norm2, name, None)
+                if value is not None:
+                    block.norm2.register_buffer(f"{name}_fp32", value.detach().float().contiguous(), persistent=False)
 
     def _update_vsa_attention_kwargs(self, timestep: torch.LongTensor) -> None:
         """Publish the current AITER VSA schedule values to its backend."""
@@ -644,9 +1031,15 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
         else:
             ts_seq_len = None
 
+        raw_encoder_hidden_states = encoder_hidden_states
         temb, timestep_proj, encoder_hidden_states, encoder_hidden_states_image = self.condition_embedder(
             timestep, encoder_hidden_states, encoder_hidden_states_image, timestep_seq_len=ts_seq_len
         )
+        if self._text_kv_cache and not torch.compiler.is_compiling():
+            from xfuser.model_executor.layers import cross_kv_cache
+
+            # One text-state tensor per prompt for the generation: its address keys the K/V cache.
+            encoder_hidden_states = cross_kv_cache.text_states(raw_encoder_hidden_states, encoder_hidden_states, self)
         if ts_seq_len is not None:
             # batch_size, seq_len, 6, inner_dim
             timestep_proj = timestep_proj.unflatten(2, (6, -1))
@@ -667,7 +1060,14 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
             and not is_attention2d_enabled()
             and not get_runtime_state().runtime_config.use_sparseattn_head_balance
         )
-        pad_multiple = fused_a2a_pad_multiple(sp_world_size) if attention_a2a_padding else sp_world_size
+        runtime_config = get_runtime_state().runtime_config
+        pre_attention_monokernel = attention_a2a_padding and getattr(runtime_config, "pre_attention_monokernel", False)
+        pad_multiple = sp_pad_multiple(
+            sp_world_size,
+            attention_a2a_padding,
+            pre_attention_monokernel,
+            pre_attention_monokernel and getattr(runtime_config, "post_attention_monokernel", False),
+        )
         pad_amount = (pad_multiple - (hidden_states.shape[1] % pad_multiple)) % pad_multiple
         # Padded keys would act as an attention sink. Publish the real global
         # length for ordinary USP slicing or direct packed K/V output.
@@ -688,6 +1088,9 @@ class xFuserWanTransformer3DWrapper(WanTransformer3DModel):
         freqs_cos = get_rotary_emb_chunk(freqs_cos, pad_amount)
         freqs_sin = get_rotary_emb_chunk(freqs_sin, pad_amount)
         rotary_emb = (freqs_cos, freqs_sin)
+        if pre_attention_monokernel:
+            # Every block's monokernel reads the same tables.
+            self._self_attn_kwargs["rope_tables"] = rope_tables(freqs_cos, freqs_sin, self.config.attention_head_dim)
 
         # 4. Transformer blocks
         if torch.is_grad_enabled() and self.gradient_checkpointing:

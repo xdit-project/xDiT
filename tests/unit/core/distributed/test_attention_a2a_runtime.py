@@ -1,4 +1,5 @@
 import builtins
+import contextlib
 import sys
 from collections import namedtuple
 from types import SimpleNamespace
@@ -34,6 +35,23 @@ def test_tier2_probe_is_not_version_gated():
 
     assert supported
     assert reason is None
+
+
+def test_lowering_cache_tag_follows_the_lowering_source_and_keeps_user_tags():
+    prefix = fused_a2a_integration._LOWERING_CACHE_TAG_PREFIX
+    with torch.compiler.config.patch(cache_key_tag=f"user,{prefix}0123456789abcdef"):
+        fused_a2a_integration._tag_compile_caches_with_lowering("def lowering(): pass")
+        first = torch.compiler.config.cache_key_tag
+        fused_a2a_integration._tag_compile_caches_with_lowering("def lowering(): pass")
+        repeated = torch.compiler.config.cache_key_tag
+        fused_a2a_integration._tag_compile_caches_with_lowering("def lowering(): return None")
+        changed = torch.compiler.config.cache_key_tag
+
+    user, tag = first.split(",")
+    assert user == "user"
+    assert tag.startswith(prefix) and tag != f"{prefix}0123456789abcdef"
+    assert repeated == first
+    assert changed.split(",")[0] == "user" and changed != first
 
 
 def test_tier2_probe_rejects_incompatible_signature():
@@ -282,7 +300,14 @@ def test_output_hop_caches_one_op_and_returns_its_buffers(fake_output_transport)
     assert scale.data_ptr() == op.scale.data_ptr()
 
 
-def test_e4m3_external_scale_quantizes_each_destination_with_its_own_amax(fake_output_transport):
+@pytest.mark.parametrize(
+    ("arch", "float8_dtype"),
+    [("gfx950:sramecc+:xnack-", torch.float8_e4m3fn), ("gfx942:sramecc+:xnack-", torch.float8_e4m3fnuz)],
+)
+def test_e4m3_external_scale_quantizes_each_destination_with_its_own_amax(
+    fake_output_transport, monkeypatch, arch, float8_dtype
+):
+    monkeypatch.setattr(fused_a2a_integration, "device_arch", lambda: arch)
     output = torch.zeros(1, 8, 2, 128, dtype=torch.bfloat16)
     output[:, :4] = 0.5
     output[:, 4:, 1, 7] = -3.140625
@@ -290,7 +315,7 @@ def test_e4m3_external_scale_quantizes_each_destination_with_its_own_amax(fake_o
     _, scale = fused_a2a_integration.fused_a2a_output(output, fake_output_transport, 1, "e4m3_external_scale")
 
     (op,) = _FakeOutputOp.instances
-    expected = e4m3_external_scale_from_amax(torch.tensor([0.5, 3.140625], dtype=torch.bfloat16))
+    expected = e4m3_external_scale_from_amax(torch.tensor([0.5, 3.140625], dtype=torch.bfloat16), float8_dtype)
     assert torch.equal(op.destination_scales[0], expected)
     assert torch.equal(scale, expected[1:].view(1, 1))
     assert scale.storage_offset() == 0
@@ -327,11 +352,13 @@ def test_output_preflight_requires_every_consumer_codec(monkeypatch):
     )
     monkeypatch.setitem(sys.modules, _OUTPUT_MODULE, module)
 
-    with pytest.raises(RuntimeError, match=r"lacks attention-output A2A codec\(s\) e4m3_external_scale, mxfp6"):
-        fused_a2a_integration._check_attention_output_a2a_contract()
+    with pytest.raises(
+        RuntimeError, match=r"does not serve attention-output A2A codec\(s\) e4m3_external_scale, mxfp6 on gfx950"
+    ):
+        fused_a2a_integration._check_attention_output_a2a_contract("gfx950")
 
     module.ATTENTION_OUTPUT_A2A_CODECS = ("e4m3", "e4m3_external_scale", "mxfp4", "mxfp6")
-    fused_a2a_integration._check_attention_output_a2a_contract()
+    fused_a2a_integration._check_attention_output_a2a_contract("gfx950")
 
 
 _INPUT_MODULE = "aiter.ops.flydsl.attention_a2a_intranode"
@@ -350,7 +377,13 @@ class _FakeInputOpWithoutPackedV:
 @pytest.fixture
 def fake_preflight(monkeypatch):
     """Run the preflight against fake MoRI and AITER modules on a given architecture."""
-    shmem = SimpleNamespace(shmem_torch_process_group_init=None, mori_shmem_create_tensor=None, shmem_finalize=None)
+    shmem = SimpleNamespace(
+        shmem_get_unique_id=None,
+        shmem_init_attr=None,
+        MORI_SHMEM_INIT_WITH_UNIQUEID=None,
+        mori_shmem_create_tensor=None,
+        shmem_finalize=None,
+    )
     monkeypatch.setitem(sys.modules, "mori", SimpleNamespace(shmem=shmem))
     monkeypatch.setitem(sys.modules, "mori.shmem", shmem)
     monkeypatch.setattr(fused_a2a_integration, "_prepare_attention_a2a_packed_launcher", lambda: None)
@@ -390,9 +423,24 @@ def test_preflight_refuses_other_architectures(fake_preflight):
         fake_preflight(AttentionA2AConfig(profile="e4m3-e4m3"), "gfx90a")
 
 
-def test_gfx942_preflight_refuses_the_output_hop(fake_preflight):
-    with pytest.raises(RuntimeError, match="the Attention A2A output hop requires gfx950"):
-        fake_preflight(AttentionA2AConfig(profile="e4m3-e4m3", output="mori"), "gfx942")
+def test_gfx942_output_hop_needs_an_aiter_that_serves_external_scale_there(fake_preflight, monkeypatch):
+    module = SimpleNamespace(
+        ATTENTION_OUTPUT_A2A_CODECS=("e4m3", "e4m3_external_scale", "mxfp4", "mxfp6"),
+        PackedAttentionOutputResult=namedtuple("PackedAttentionOutputResult", ("payload", "scale")),
+    )
+    monkeypatch.setitem(sys.modules, _OUTPUT_MODULE, module)
+    config = AttentionA2AConfig(profile="e4m3-e4m3", output="mori")
+
+    with pytest.raises(
+        RuntimeError, match=r"does not serve attention-output A2A codec\(s\) e4m3_external_scale on gfx942"
+    ):
+        fake_preflight(config, "gfx942")
+
+    module.ATTENTION_OUTPUT_A2A_ARCH_CODECS = {
+        "gfx942": ("e4m3", "e4m3_external_scale"),
+        "gfx950": module.ATTENTION_OUTPUT_A2A_CODECS,
+    }
+    fake_preflight(config, "gfx942")
 
 
 def test_output_only_preflight_checks_the_output_hop_but_not_the_input_transport(fake_preflight, monkeypatch):
@@ -411,19 +459,25 @@ def test_output_only_preflight_checks_the_output_hop_but_not_the_input_transport
     fake_preflight(AttentionA2AConfig(output="mori"), "gfx950", input_op=_FakeInputOpWithoutPackedV)
 
     output_module.ATTENTION_OUTPUT_A2A_CODECS = ("e4m3",)
-    with pytest.raises(RuntimeError, match=r"lacks attention-output A2A codec\(s\)"):
+    with pytest.raises(RuntimeError, match=r"does not serve attention-output A2A codec\(s\)"):
         fake_preflight(AttentionA2AConfig(output="mori"), "gfx950")
-    with pytest.raises(RuntimeError, match="the Attention A2A output hop requires gfx950"):
+    with pytest.raises(
+        RuntimeError, match=r"does not serve attention-output A2A codec\(s\) e4m3_external_scale on gfx942"
+    ):
         fake_preflight(AttentionA2AConfig(output="mori"), "gfx942")
+    output_module.ATTENTION_OUTPUT_A2A_ARCH_CODECS = {"gfx942": ("e4m3", "e4m3_external_scale")}
+    fake_preflight(AttentionA2AConfig(output="mori"), "gfx942")
+    with pytest.raises(RuntimeError, match="the Attention A2A output hop requires gfx942 or gfx950, found gfx90a"):
+        fake_preflight(AttentionA2AConfig(output="mori"), "gfx90a")
 
 
-def _configure_on_tier1(config, backend):
+def _configure_on_tier1(config, backend, **kwargs):
     with (
         mock.patch.object(fused_a2a_integration, "_tier2_support_status", return_value=(False, "unavailable")),
         mock.patch.object(fused_a2a_integration, "_tier1_support_status", return_value=(True, None)),
         mock.patch.object(fused_a2a_integration, "preflight_attention_a2a") as preflight,
     ):
-        fused_a2a_integration.configure_attention_a2a(config, backend)
+        fused_a2a_integration.configure_attention_a2a(config, backend, **kwargs)
     return preflight
 
 
@@ -439,16 +493,111 @@ def test_an_output_only_policy_runs_the_output_hop_without_the_input_hop(backend
 
 
 def test_auto_alternates_between_both_hops_and_the_output_hop_alone():
-    _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), "aiter_mxfp6")
+    _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), "aiter_f6f8")
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
 
-    fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp4_sol")
+    fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp4_sparge")
     assert fused_a2a_integration.get_fused_a2a_profile() == "none"
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (0, True)
 
-    fused_a2a_integration.activate_attention_a2a_backend("aiter_mxfp6")
+    fused_a2a_integration.activate_attention_a2a_backend("aiter_f6f8")
     assert fused_a2a_integration.get_fused_a2a_profile() == "mxfp6-e4m3"
     assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
+
+
+def _sol_prequantized(reason):
+    """Make this AITER serve Sol-Attn rows over pre-quantized operands (reason None) or not."""
+    return mock.patch("xfuser.core.attention.sparsity.sol.sol_attn_prequantized_unavailable", return_value=reason)
+
+
+# The Sol-Attn rows with an MXFP4 or MXFP6 operand, which need AITER to route and pool on their
+# codes, and their profiles.
+_SOL_MX_ROWS = pytest.mark.parametrize(
+    ("backend", "profile"),
+    [
+        ("aiter_f8f6_sol", "e4m3-mxfp6"),
+        ("aiter_f6f8_sol", "mxfp6-e4m3"),
+        ("aiter_mxfp6_sol", "mxfp6-mxfp6"),
+        ("aiter_f6f6_sol", "mxfp6-mxfp6"),
+        ("aiter_f6f4_sol", "mxfp6-mxfp4"),
+        ("aiter_mxfp4_sol", "mxfp4-mxfp4"),
+    ],
+)
+
+
+@_SOL_MX_ROWS
+def test_auto_gives_an_mx_sol_row_both_hops_where_aiter_serves_it(backend, profile):
+    with _sol_prequantized(None):
+        _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), backend)
+
+    assert fused_a2a_integration.get_fused_a2a_profile() == profile
+    assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (1, True)
+
+
+@_SOL_MX_ROWS
+def test_auto_keeps_an_mx_sol_rows_steps_on_the_output_hop_with_an_aiter_that_cannot_serve_them(backend, profile):
+    with _sol_prequantized("needs an AITER whose mha_v4_sol_prequantized serves it"):
+        _configure_on_tier1(AttentionA2AConfig(profile="auto", output="mori"), "aiter_mxfp6")
+        fused_a2a_integration.activate_attention_a2a_backend(backend)
+
+    assert fused_a2a_integration.get_fused_a2a_profile() == "none"
+    assert (fused_a2a_integration.get_fused_a2a_mode(), fused_a2a_integration.use_fused_a2a_output()) == (0, True)
+
+
+@_SOL_MX_ROWS
+def test_an_explicit_profile_refuses_the_mx_sol_row_aiter_cannot_serve(backend, profile):
+    with (
+        _sol_prequantized("needs an AITER whose mha_v4_sol_prequantized serves it"),
+        pytest.raises(ValueError, match=f"input hop for {backend}: needs an AITER whose mha_v4_sol_prequantized"),
+    ):
+        _configure_on_tier1(AttentionA2AConfig(profile=profile, output="mori"), backend)
+
+
+@_SOL_MX_ROWS
+def test_auto_without_the_output_hop_refuses_the_mx_sol_row_aiter_cannot_serve(backend, profile):
+    """A single backend is the one the run uses, so Attention A2A is refused rather than dropped."""
+    with (
+        _sol_prequantized("needs an AITER whose mha_v4_sol_prequantized serves it"),
+        pytest.raises(ValueError, match=f"input hop for {backend}: needs an AITER whose mha_v4_sol_prequantized"),
+    ):
+        _configure_on_tier1(AttentionA2AConfig(profile="auto", output="none"), backend)
+
+
+def test_a_hybrid_schedule_starts_from_a_backend_the_input_hop_does_not_serve():
+    """The initialization backend is not part of the schedule: the first step's backend is."""
+    policy = AttentionA2AConfig(profile="auto", output="none")
+    with _sol_prequantized("needs an AITER whose mha_v4_sol_prequantized serves it"):
+        for placeholder in ("aiter_mxfp4_sol", "sdpa"):
+            _configure_on_tier1(policy, placeholder, hybrid_schedule=True)
+            assert fused_a2a_integration.get_fused_a2a_mode() == 0
+
+    fused_a2a_integration.activate_attention_a2a_backend("aiter_i8fp8")
+    assert fused_a2a_integration.get_fused_a2a_profile() == "int8-e4m3"
+    with pytest.raises(ValueError, match="'sdpa' has no packed Attention A2A recipe"):
+        _configure_on_tier1(policy, "sdpa")
+
+
+@pytest.mark.parametrize("output", ["none", "mori"])
+def test_a_schedule_with_a_row_aiter_cannot_serve_is_refused_when_set_without_the_output_hop(output):
+    """Not at the row's first step, midway through the run."""
+    from xfuser.core.attention.spec import AttentionBackendType
+    from xfuser.core.distributed.attention_schedule import AttentionSchedule
+    from xfuser.core.distributed.runtime_state import DiTRuntimeState
+
+    state = object.__new__(DiTRuntimeState)
+    state.runtime_config = SimpleNamespace(attention_a2a=AttentionA2AConfig(profile="auto", output=output))
+    schedule = AttentionSchedule([AttentionBackendType.AITER_I8FP8, AttentionBackendType.AITER_MXFP4_SOL])
+    refusal = (
+        pytest.raises(ValueError, match="input hop for aiter_mxfp4_sol: needs an AITER")
+        if output == "none"
+        else contextlib.nullcontext()
+    )
+    with (
+        _sol_prequantized("needs an AITER whose mha_v4_sol_prequantized serves it"),
+        mock.patch.object(DiTRuntimeState, "_check_if_backend_compatible_with_current_configuration"),
+        refusal,
+    ):
+        state.set_attention_schedule(schedule, total_steps=2)
 
 
 def test_output_hop_follows_the_active_recipe():
@@ -457,7 +606,7 @@ def test_output_hop_follows_the_active_recipe():
         mock.patch.object(fused_a2a_integration, "_tier1_support_status", return_value=(True, None)),
         mock.patch.object(fused_a2a_integration, "preflight_attention_a2a"),
     ):
-        fused_a2a_integration.configure_attention_a2a(AttentionA2AConfig(profile="auto", output="mori"), "aiter_mxfp6")
+        fused_a2a_integration.configure_attention_a2a(AttentionA2AConfig(profile="auto", output="mori"), "aiter_f6f8")
 
     assert fused_a2a_integration.get_fused_a2a_profile() == "mxfp6-e4m3"
     assert fused_a2a_integration.use_fused_a2a_output()
@@ -506,3 +655,42 @@ def test_output_ops_freeze_the_policy_until_shutdown():
         fused_a2a_integration.shutdown_attention_a2a()
 
     assert fused_a2a_integration._OUTPUT_OP_CACHE == {}
+
+
+def test_input_side_stream_disabled_returns_none(monkeypatch):
+    monkeypatch.setattr(fused_a2a_integration, "_FUSED_A2A_SIDESTREAM", False)
+    monkeypatch.setattr(fused_a2a_integration, "_INPUT_SIDE_STREAMS", {})
+    assert fused_a2a_integration._input_side_stream(SimpleNamespace(type="cuda")) is None
+
+
+@pytest.mark.parametrize("group_rank", [0, 1])
+def test_mori_takes_its_unique_id_from_the_ulysses_groups_first_rank(monkeypatch, group_rank):
+    """With CFG parallelism the second half's Ulysses group does not hold global rank 0."""
+    shmem = SimpleNamespace(
+        MORI_SHMEM_INIT_WITH_UNIQUEID=7,
+        shmem_get_unique_id=mock.Mock(return_value=b"id"),
+        shmem_init_attr=mock.Mock(),
+    )
+    monkeypatch.setitem(sys.modules, "mori", SimpleNamespace(shmem=shmem))
+    monkeypatch.setitem(sys.modules, "mori.shmem", shmem)
+    broadcasts = []
+
+    def broadcast_object_list(objects, src, group):
+        broadcasts.append(src)
+        objects[0] = b"id"
+
+    dist = fused_a2a_integration.dist
+    monkeypatch.setattr(dist, "new_group", lambda **kwargs: "mori group")
+    monkeypatch.setattr(torch._C._distributed_c10d, "_register_process_group", lambda name, group: None)
+    monkeypatch.setattr(dist, "get_rank", lambda group: group_rank)
+    monkeypatch.setattr(dist, "get_world_size", lambda group: 4)
+    monkeypatch.setattr(dist, "get_global_rank", lambda group, rank: 4 + rank)
+    monkeypatch.setattr(dist, "broadcast_object_list", broadcast_object_list)
+    monkeypatch.setattr(fused_a2a_integration, "_MORI_GROUP_KEY", None)
+    monkeypatch.setattr(fused_a2a_integration, "_MORI_CPU_GROUP", None)
+
+    fused_a2a_integration._init_mori(object(), (4, 5, 6, 7))
+
+    assert broadcasts == [4]
+    assert shmem.shmem_get_unique_id.called == (group_rank == 0)
+    shmem.shmem_init_attr.assert_called_once_with(7, group_rank, 4, b"id")

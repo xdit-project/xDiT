@@ -84,6 +84,25 @@ xdit --model MAGI-2-preview-1080p --ulysses_degree 4 --ring_degree 1 \
     --prompt "A red fox crosses a snowy field" --output_directory ./refined
 ```
 
+### On ROCm (MI355X)
+
+On ROCm the same model names select a separate runner: SandAI's inference code vendored under
+`xfuser/model_executor/models/magi2/`, with AITER attention in place of FA3 and MagiAttention, run eagerly.
+It needs no SandAI checkout or MagiCompiler; install its dependencies with `pip install "xfuser[magi2]"` and
+have `ffmpeg` on the `PATH` for the audio track. Set `MAGI2_CKPT_ROOT` to a local checkpoint directory, or leave it
+unset to load `sand-ai/MAGI-2-preview` from the Hugging Face cache. Components stay on the GPU unless
+`MAGI2_*_OFFLOAD_MODE` says otherwise. Ulysses runs over every rank, and the multi-head MoE runs expert parallel
+over the largest divisor of the world size that divides its 12 heads. `--height` / `--width` above 512x896 run
+the refiner to that size; `MAGI-2-preview-1080p` defaults to 1088x1920. The clip is 10 s with the checkpoint's
+own negative prompt and guidance, so `--negative_prompt`, `--guidance_scale` and `--num_frames` are refused.
+
+```bash
+xdit --model MAGI-2-preview-1080p --ulysses_degree 8 \
+    --prompt "A red fox crosses a snowy field" --output_directory ./refined
+```
+
+The default attention backend is `AITER_BF16` (MHA v4); `AITER` selects MHA v3.
+
 ## Distilled image-to-video
 
 ```bash
@@ -111,6 +130,69 @@ torchrun --nproc_per_node=8 -m xfuser.runner \
     --attention_backend TRITON_BSA \
     --cross_attention_backend AITER
 ```
+
+## Text or image to video with audio (Kandinsky 6.0)
+
+Kandinsky 6.0 Pro generates 121 frames at 480x864 with a synchronized 44.1 kHz audio
+track. Add `--input_images` with one image to condition the first frame. Ulysses or ring
+shards the video stream; the audio and text streams stay whole on every rank.
+
+`Kandinsky-6.0-Pro` runs 50 steps with classifier-free guidance (scale 5).
+`--use_cfg_parallel` runs the conditional and unconditional branches on two rank groups,
+and `--negative_prompt` replaces the pipeline's default negative prompt.
+
+```bash
+xdit --model Kandinsky-6.0-Pro \
+    --prompt "A red fox trots through a snowy pine forest. Audio: crunching snow, wind in the trees." \
+    --use_cfg_parallel --ulysses_degree 4 \
+    --use_torch_compile \
+    --use_parallel_vae --enable_tiling
+```
+
+`Kandinsky-6.0-Pro-distill` runs 10 steps without guidance, so it takes no CFG parallel:
+
+```bash
+xdit --model Kandinsky-6.0-Pro-distill \
+    --prompt "A red fox trots through a snowy pine forest. Audio: crunching snow, wind in the trees." \
+    --ulysses_degree 8 \
+    --use_torch_compile \
+    --use_parallel_vae --enable_tiling
+```
+
+## Speech and image to video (Kandinsky S2V 1.0)
+
+Use Diffusers with `KandinskyS2VModularPipeline` and
+`KandinskyS2VDistilledModularPipeline`, Transformers with Qwen2.5-Omni, and
+`librosa`. Supply one reference image and a local speech recording. The runner
+converts the recording to 16 kHz mono and includes it in the MP4. It uses the
+model's prompt unless you set `--prompt`.
+
+Run Lite distill on two GPUs (omit `--ulysses_degree 2` for one GPU).
+
+```bash
+xdit --model Kandinsky-S2V-1.0-Lite-distill \
+    --input_images portrait.png --input_audio speech.wav \
+    --ulysses_degree 2 --seed 42
+```
+
+The runner selects 512x512, 512x768, or 768x512 pixels from the image aspect
+ratio. To override this, set both `--height` and `--width`. The pipeline generates
+five-second chunks and trims to the speech duration at 25 fps. Omit
+`--num_frames`. Each request takes one recording and one prompt.
+
+`Kandinsky-S2V-1.0-Lite-distill` and `Kandinsky-S2V-1.0-Pro-distill` use 16
+PiFlow steps without guidance. For Pro on an 80 GB GPU, add
+`--enable_model_cpu_offload` to move components between CPU and GPU.
+
+`Kandinsky-S2V-1.0-Lite` and `Kandinsky-S2V-1.0-Pro` use 50 schedule points
+(49 Euler updates) and guidance scale 3. Use `--negative_prompt` to change the
+unconditional prompt. Use `--use_cfg_parallel` to split the two predictions
+across two GPU groups.
+
+Ulysses and ring split the visual tokens. Each rank keeps complete latent
+frames and the corresponding speech groups. The product of the two degrees
+must divide 32 and the number of reference and memory tokens. Ulysses must
+also divide the attention head count (28 for Lite, 32 for Pro).
 
 ## Text-to-video with audio (VDN-H3)
 
@@ -181,6 +263,98 @@ torchrun --nproc_per_node=8 -m xfuser.runner \
     --width 4096 \
     --ulysses_degree 8 \
     --use_parallel_vae
+```
+
+## Text-to-image and editing (Ideogram 4.6)
+
+Ideogram 4.6 dev samples 12 steps without classifier-free guidance. It needs
+Diffusers installed from source and Transformers 5.18 or later.
+
+```bash
+torchrun --nproc_per_node=8 -m xfuser.runner \
+    --model Ideogram-4.6 \
+    --prompt "A vintage travel poster for the coastal town of Saltwick that reads 'VISIT SALTWICK'." \
+    --height 2048 \
+    --width 2048 \
+    --ulysses_degree 8 \
+    --use_torch_compile
+```
+
+- The model is trained on Ideogram's JSON caption. With `--prompt_upsampling`, a
+  prompt that is not JSON is rewritten into one by Ideogram's magic-prompt LoRA
+  before generation, on the first rank of each model replica. This needs `peft`
+  and runs remote code from `ideogram-ai/Ideogram-4.6-dev-prompt-enhancer`; if it
+  cannot load, the run stops. A JSON prompt is never rewritten. Without the flag,
+  prompts are encoded as given. Upsampling a prompt takes longer than generating
+  the image.
+- `ideogram-ai/Ideogram-4.6-dev-fp8` loads Ideogram's FP8 checkpoint as bf16 weights.
+- `--guidance_scale` defaults to 1 (no guidance). A larger value adds a second
+  forward pass with `--negative_prompt` at every step, for LoRAs trained with
+  caption dropout.
+
+To edit images, pass them with `--input_images`. Without `--height` and
+`--width`, the output has the size of the first reference image:
+
+```bash
+torchrun --nproc_per_node=2 -m xfuser.runner \
+    --model Ideogram-4.6 \
+    --input_images ./reference.png \
+    --prompt "Make the suit bright red, keep everything else the same" \
+    --ulysses_degree 2
+```
+
+With `opencv-python` installed, pixels the edit did not change are restored
+from the reference (snapback), as in Diffusers.
+
+## Action tasks (Cosmos3)
+
+Cosmos3-Super and Cosmos3-Nano also predict and follow robot and vehicle actions. These
+tasks take action chunks and frame sequences, so they run with a
+[v2 config and a request file](typed_models.md) instead of runner flags. The `task` field
+of a request selects one of:
+
+| Task | Input | Output |
+| --- | --- | --- |
+| `generate` | prompt, optional first frame | video |
+| `policy` | first frame | video and an action chunk |
+| `forward_dynamics` | first frame and an action chunk | video |
+| `inverse_dynamics` | video of `chunk_size + 1` frames | action chunk |
+
+`generate` is the text-to-video and image-to-video generation that the runner flags also
+run. An action task also sets `embodiment` (for example `av`, `camera_pose`,
+`droid_lerobot`, `agibotworld`), `chunk_size`, `fps`, `resolution_tier` and `view_point`.
+The embodiment sets the action width, and requests with a different width or a different
+number of steps are refused. `xdit describe nvidia/Cosmos3-Super` lists every field.
+
+Actions are in the model's space, not in physical units: row t is the motion from frame t
+to frame t+1 in the frame-t coordinates, a pose block is a translation followed by the
+first two columns of the rotation matrix, and most embodiments were trained with
+per-dataset quantile normalization. Convert to and from physical units with the
+statistics of the dataset that you use.
+
+```json
+{"task": "inverse_dynamics", "prompt": "You are an autonomous vehicle planning system.",
+ "embodiment": "av", "chunk_size": 60, "fps": 10, "resolution_tier": 480,
+ "video": "clip.mp4", "num_inference_steps": 30, "guidance_scale": 1.0, "seed": 0}
+```
+
+The checkpoint ships action examples with reference outputs.
+`tests/e2e/cosmos3_action_assets.py` turns them into a config and requests, and compares
+the results with the references:
+
+```bash
+python tests/e2e/cosmos3_action_assets.py prepare ./cosmos3
+xdit run --config ./cosmos3/config.yaml --request ./cosmos3/requests.json
+python tests/e2e/cosmos3_action_assets.py compare ./cosmos3
+```
+
+To check a server instead, replay the requests with the client and compare the saved
+responses:
+
+```bash
+python -m xfuser.engine.client --model nvidia/Cosmos3-Super --url http://127.0.0.1:8000 \
+  --request ./cosmos3/requests.json --wait 1200 --save ./cosmos3/served
+python tests/e2e/cosmos3_action_assets.py compare ./cosmos3 --served
 ```
 
 <a id="amd-hardware-examples"></a>

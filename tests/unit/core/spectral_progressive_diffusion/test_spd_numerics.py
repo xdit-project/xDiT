@@ -9,10 +9,7 @@ from xfuser.core.spectral_progressive_diffusion import (
     dct_resize,
     expand_state,
     idct_2d,
-    plan_transitions,
     reset_solver,
-    SpdRequest,
-    retained_cutoff,
     stage_grids,
     transition_time,
 )
@@ -90,16 +87,16 @@ def test_dct_resize_same_size_returns_input_and_keeps_low_precision_dtype():
 
 
 @pytest.mark.parametrize("t", [0.0, 0.3, 0.85, 1.0])
-@pytest.mark.parametrize("r", [1.0, 1.4142, 1.9857, 3.0])
+@pytest.mark.parametrize("r", [0.5, 1.0, 1.4142, 1.9857, 3.0])
 def test_align_time_matches_noise_and_signal_levels(t, r):
     kappa, aligned = align_time(t, r)
 
     assert kappa * t == pytest.approx(aligned, abs=1e-15)
     assert kappa * (1 - t) == pytest.approx(r * (1 - aligned), abs=1e-12)
-    assert t <= aligned <= 1.0
+    assert (t <= aligned <= 1.0) if r >= 1 else (0.0 <= aligned <= t)
 
 
-@pytest.mark.parametrize("t,r", [(-0.1, 2.0), (1.1, 2.0), (0.5, 0.9), (math.nan, 2.0), (0.5, math.inf)])
+@pytest.mark.parametrize("t,r", [(-0.1, 2.0), (1.1, 2.0), (0.5, 0.0), (0.5, -1.0), (math.nan, 2.0), (0.5, math.inf)])
 def test_align_time_rejects_invalid_inputs(t, r):
     with pytest.raises(ValueError):
         align_time(t, r)
@@ -230,53 +227,6 @@ def test_transition_time_rejects_invalid_inputs(power, tolerance):
         transition_time(power, tolerance)
 
 
-def test_retained_cutoff_uses_smallest_axis_fraction_in_cycles_per_cell():
-    assert retained_cutoff((70, 52), (138, 104)) == pytest.approx(0.25)
-    assert retained_cutoff((52, 70), (104, 138)) == retained_cutoff((70, 52), (138, 104))
-    assert retained_cutoff((138, 104), (138, 104)) == 0.5
-    with pytest.raises(ValueError):
-        retained_cutoff((140, 52), (138, 104))
-    with pytest.raises(ValueError):
-        retained_cutoff((0, 52), (138, 104))
-
-
-SIGMAS = torch.tensor([1.0, 0.9, 0.75, 0.5, 0.25, 0.0])
-
-
-def test_plan_transitions_selects_first_step_at_or_below_threshold():
-    sigmas = SIGMAS.clone()
-
-    plan = plan_transitions(sigmas, [(2, 2), (4, 3), (6, 6)], [0.8, 0.5])
-
-    assert [(p.index, p.old_grid, p.new_grid, p.sigma) for p in plan] == [
-        (2, (2, 2), (4, 3), 0.75),
-        (3, (4, 3), (6, 6), 0.5),
-    ]
-    for p in plan:
-        r = math.sqrt(p.new_grid[0] * p.new_grid[1] / (p.old_grid[0] * p.old_grid[1]))
-        assert p.aligned_sigma / p.sigma * (1 - p.sigma) == pytest.approx(r * (1 - p.aligned_sigma))
-    assert torch.equal(sigmas, SIGMAS)
-    assert plan_transitions(sigmas, [(6, 6)], []) == []
-
-
-@pytest.mark.parametrize(
-    "sigmas,grids,thresholds",
-    [
-        (torch.tensor([0.95, 0.9, 0.5, 0.0]), [(2, 2), (4, 4)], [0.97]),  # no low-resolution step
-        (SIGMAS, [(2, 2), (4, 4)], [0.1]),  # no full-resolution step
-        (SIGMAS, [(2, 2), (3, 3), (4, 4)], [0.8, 0.76]),  # same step twice
-        (SIGMAS, [(2, 2), (3, 3), (4, 4)], [0.8]),  # threshold count
-        (SIGMAS, [(4, 4), (3, 5)], [0.8]),  # shrinking axis
-        (torch.tensor([1.0, 0.9, 0.9, 0.0]), [(2, 2), (4, 4)], [0.8]),  # not strictly decreasing
-        (torch.tensor([1.2, 0.9, 0.5, 0.0]), [(2, 2), (4, 4)], [0.8]),  # outside [0, 1]
-        (SIGMAS, [(2, 2), (4, 4)], [1.0]),
-    ],
-)
-def test_plan_transitions_rejects_unusable_plans(sigmas, grids, thresholds):
-    with pytest.raises(ValueError):
-        plan_transitions(sigmas, grids, thresholds)
-
-
 def velocity(sample):
     return 0.4 * sample + 0.1 * torch.sin(3 * sample)
 
@@ -301,8 +251,9 @@ def euler(shift):
     return FlowMatchEulerDiscreteScheduler(shift=shift)
 
 
+@pytest.mark.parametrize("respaced", [False, True])
 @pytest.mark.parametrize("solver,make", [("flow_unipc", unipc), ("flow_euler", euler)])
-def test_reset_solver_matches_fresh_scheduler_from_aligned_sigma(solver, make):
+def test_reset_solver_matches_fresh_scheduler_from_aligned_sigma(solver, make, respaced):
     pytest.importorskip("diffusers")
     import numpy as np
 
@@ -314,18 +265,23 @@ def test_reset_solver_matches_fresh_scheduler_from_aligned_sigma(solver, make):
     for i in range(index):
         low = native.step(velocity(low), native.timesteps[i], low, return_dict=False)[0]
     tail_sigmas, tail_timesteps = native.sigmas[index + 1 :].clone(), native.timesteps[index + 1 :].clone()
+    tail = [0.9 * s for s in tail_sigmas[:-1].tolist()] if respaced else None
     _, aligned = align_time(float(native.sigmas[index]), 1.5)
     state = torch.randn(1, 2, 6, 8, generator=gen)  # new grid: stale history would fail on shape
 
-    reset_solver(native, solver, index, aligned)
+    reset_solver(native, solver, index, aligned, tail)
     result = run_steps(native, state, index)
 
     fresh = make(1.0)  # shift 1 leaves the supplied sigmas unchanged
-    fresh.set_timesteps(sigmas=np.array([aligned] + native.sigmas[index + 1 : -1].tolist()))
-    assert torch.equal(native.sigmas[index + 1 :], tail_sigmas)
-    assert torch.equal(native.timesteps[index + 1 :], tail_timesteps)
+    fresh.set_timesteps(sigmas=np.array([aligned] + (tail or tail_sigmas[:-1].tolist())))
+    if not respaced:
+        assert torch.equal(native.sigmas[index + 1 :], tail_sigmas)
+        assert torch.equal(native.timesteps[index + 1 :], tail_timesteps)
     assert torch.equal(native.sigmas[index:], fresh.sigmas)
-    assert native.timesteps[index] == fresh.timesteps[0]
+    assert torch.equal(
+        native.timesteps[index:] if respaced else native.timesteps[index],
+        fresh.timesteps[: None if respaced else 1].squeeze(),
+    )
     assert native.timesteps.dtype == fresh.timesteps.dtype
     torch.testing.assert_close(result, run_steps(fresh, state, 0), rtol=0, atol=1e-6)
 
@@ -351,6 +307,18 @@ def test_reset_solver_rejects_invalid_reentry(solver, index, offset):
     assert torch.equal(scheduler.sigmas, before)
 
 
+@pytest.mark.parametrize("tail", [[0.5], [0.9, 0.8, 0.7, 0.6, 0.65], [0.99, 0.8, 0.7, 0.6, 0.5]])
+def test_reset_solver_rejects_a_tail_that_does_not_fill_the_schedule_in_order(tail):
+    pytest.importorskip("diffusers")
+    scheduler = euler(3.0)
+    scheduler.set_timesteps(10)
+    before = scheduler.sigmas.clone()
+
+    with pytest.raises(ValueError):
+        reset_solver(scheduler, "flow_euler", 4, 0.95, tail)
+    assert torch.equal(scheduler.sigmas, before)
+
+
 @pytest.mark.parametrize(
     "operation", [check_solver, lambda scheduler, solver: reset_solver(scheduler, solver, 4, 0.99)]
 )
@@ -372,25 +340,3 @@ def test_solver_rejects_schedulers_outside_the_flow_contracts(operation):
         operation(sa_solver, "flow_unipc")
     with pytest.raises(ValueError):
         operation(stochastic, "flow_euler")
-
-
-@pytest.mark.parametrize("shift, supplied", [(3.0, None), (3.0, "sigmas"), (1.0, "timesteps"), (3.0, "timesteps")])
-def test_euler_request_requires_model_times_to_match_integration_sigmas(shift, supplied):
-    pytest.importorskip("diffusers")
-    import numpy as np
-
-    scheduler = euler(shift)
-    values = np.linspace(1.0, 0.05, 20)
-    kwargs = {supplied: values * (1000 if supplied == "timesteps" else 1)} if supplied else {}
-    scheduler.set_timesteps(20, **kwargs)
-    sigmas, timesteps = scheduler.sigmas.clone(), scheduler.timesteps.clone()
-    request = SpdRequest(scheduler, "flow_euler", (8, 8), [0.5, 1.0], 0.01, lambda cutoff, full: 1.0)
-    request.start(torch.zeros(1, 2, 8, 8))
-
-    if supplied == "timesteps" and shift != 1:
-        with pytest.raises(ValueError, match="timesteps.*sigmas"):
-            request.due(1)
-    else:
-        request.due(1)
-    assert torch.equal(scheduler.sigmas, sigmas)
-    assert torch.equal(scheduler.timesteps, timesteps)

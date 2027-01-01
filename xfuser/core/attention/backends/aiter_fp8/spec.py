@@ -8,6 +8,7 @@ Three paths, picked by what the call carries:
   rotate here     everything else: rotate Q/K, quantise, then dense or varlen
 """
 
+from xfuser.core.attention.backends.aiter_mha_v4.spec import window_row
 from xfuser.core.attention.numerics import hadamard
 from xfuser.core.attention.constraints import NO_DROPOUT, PACKED_KEYS
 from xfuser.core.attention.requirements import NEVER, SYMBOL
@@ -24,6 +25,7 @@ SPECS = [
         ring=NEVER,
         accepts_prequantized=True,
         prequant_rotate=hadamard.rotate_qk,
+        windowed=window_row("FP8"),
         initializers=(hadamard.prepare,),
         # Both entry points: accepts does not refuse packed keys, so a build
         # with only the dense one would report itself available and then raise

@@ -106,6 +106,13 @@ class xFuserFluxModel(xFuserModel):
             return "default"
         return "reduce-overhead"
 
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformer.
+
+        Measured on the diffusers pipeline only, not the PipeFusion one.
+        """
+        return self.config.pipefusion_parallel_degree <= 1
+
     def _fuses_projections(self) -> bool:
         # A PipeFusion stage holds only its own blocks; RDNA4 is not measured.
         return self.config.pipefusion_parallel_degree <= 1 and not PACKAGES_CHECKER._on_rdna4()
@@ -416,6 +423,13 @@ class xFuserFlux2Model(xFuserModel):
         if self.config.cache_method or PACKAGES_CHECKER._on_rdna4():
             return "default"
         return "reduce-overhead"
+
+    def _compiles_vae_decoder(self) -> bool:
+        """Compile the VAE decoder alongside the transformer.
+
+        Measured on the diffusers pipeline only, not the PipeFusion one.
+        """
+        return self.config.pipefusion_parallel_degree <= 1
 
     def _get_compile_dynamic(self, input_args=None) -> Optional[bool]:
         if self.config.pipefusion_parallel_degree > 1 and input_args and input_args.get("input_images"):

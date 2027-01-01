@@ -46,6 +46,7 @@ SPECS = [
         ring=NEVER,
         requires=PLATFORM("cuda") & SYMBOL(_FA4) & SYMBOL(_FA4_VARLEN),
         accepts=ANY_CALL,
+        reads_strided_rows=True,
     ),
     Spec(
         AttentionBackendType.FLASH_4_FP4,

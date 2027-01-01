@@ -226,6 +226,27 @@ class _ServedHeadDim(CallConstraint):
         return self._dims()
 
 
+@dataclass(frozen=True)
+class _RowLengths(CallConstraint):
+    """Several packed rows reach the kernel as a padded batch with a key length per row.
+
+    Only the BF16 Q/K rows take those lengths here (``kernel._shorten_keys``), on an AITER that
+    has them and without split keys.
+    """
+
+    qk: Fmt
+
+    def unmet(self, query, key, value, call) -> Optional[str]:
+        return None
+
+    def attends_packed_rows(self, shortest: int) -> bool:
+        if self.qk is not Fmt.BF16:
+            return False
+        from . import kernel
+
+        return kernel.takes_row_lengths()
+
+
 def _dense_spec(fmt: MhaV4Format) -> Spec:
     return Spec(
         AttentionBackendType[f"AITER_{fmt.name}"],
@@ -236,7 +257,8 @@ def _dense_spec(fmt: MhaV4Format) -> Spec:
             DENSE_CALLS & _ServedHeadDim(f"AITER_{fmt.name}") & MIN_KEY_LENGTH(fmt.min_keys)
             if fmt.min_keys > 1
             else DENSE_CALLS & _ServedHeadDim(f"AITER_{fmt.name}")
-        ),
+        )
+        & _RowLengths(fmt.qk),
         # Every row serves head dim 128 and some also 256, which still leaves
         # the family unselectable for a model that mixes in other widths: LTX-2
         # runs 128-wide video blocks beside 64-wide audio ones under one backend

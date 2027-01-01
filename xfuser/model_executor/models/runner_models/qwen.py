@@ -260,10 +260,9 @@ class xFuserQwenImageEditModel(_SingleFrameVAEMixin, xFuserModel):
         if backend == AttentionBackendType.AITER:
             return True
         if backend == AttentionBackendType.AITER_BF16:
-            from xfuser.core.attention.backends.aiter_mha_v4.kernel import HAS_SEQLENS_K
+            from xfuser.core.attention.backends.aiter_mha_v4.kernel import takes_row_lengths
 
-            splits = state.runtime_config.mha_v4_kv_splits
-            return HAS_SEQLENS_K and (splits == "auto" or splits == 1)
+            return takes_row_lengths()
         return False
 
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:

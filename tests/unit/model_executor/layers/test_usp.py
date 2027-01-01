@@ -509,28 +509,33 @@ def test_usp_refuses_a_masked_sdpa_override_before_ring_exchange(monkeypatch):
     quantize.assert_not_called()
 
 
+@pytest.mark.parametrize("masked", [False, True], ids=["dense", "key-mask"])
 @pytest.mark.parametrize(
     ("plain", "world"),
     [pytest.param(False, 4, id="through-usp-6-heads-padded-to-8"), pytest.param(True, 1, id="own-exchange")],
 )
-def test_usp_bshd_unfolds_the_batch_it_was_given_as_heads(monkeypatch, plain, world):
+def test_usp_bshd_unfolds_the_batch_it_was_given_as_heads(monkeypatch, plain, world, masked):
     from xfuser.model_executor.layers.ulysses_layout import to_send_layout
 
     query, key, value = (torch.randn(2, 5, 6, 8) for _ in range(3))
 
-    def attention(q, k, v, **kwargs):
-        return torch.nn.functional.scaled_dot_product_attention(q, k, v), None
+    # Each batch entry hides other keys, so a mask only fits a backend call that sees the entries apart.
+    mask = (torch.arange(5) < torch.tensor([[5], [3]]))[:, None, None, :] if masked else None
+
+    def attention(q, k, v, attention_kwargs=None, **kwargs):
+        attn_mask = (attention_kwargs or {}).get("attn_mask")
+        return torch.nn.functional.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask), None
 
     # One process: USP attends over the tokens it is handed, and a degree of 1 exchanges nothing.
     monkeypatch.setattr(usp, "_plain_ulysses_exchange", lambda: plain)
     monkeypatch.setattr(usp, "get_ulysses_parallel_world_size", lambda: world)
-    monkeypatch.setattr(usp, "USP", lambda q, k, v, **kwargs: attention(q, k, v)[0])
+    monkeypatch.setattr(usp, "USP", lambda *qkv, **kwargs: attention(*qkv, **kwargs)[0])
     monkeypatch.setattr(usp, "_sdpa_all_to_all_single", lambda x: x)
     monkeypatch.setattr(usp, "get_runtime_state", lambda: SimpleNamespace(attention_backend=None))
     monkeypatch.setattr(usp, "_get_attention_function", lambda backend=None: attention)
     send = [to_send_layout(x, world) for x in (query, key, value)]
 
-    out = usp.USP_bshd(*send, batch=2, heads=6)
+    out = usp.USP_bshd(*send, {"attn_mask": mask}, batch=2, heads=6)
 
-    expected, _ = attention(query.transpose(1, 2), key.transpose(1, 2), value.transpose(1, 2))
+    expected, _ = attention(query.transpose(1, 2), key.transpose(1, 2), value.transpose(1, 2), {"attn_mask": mask})
     torch.testing.assert_close(out, expected.transpose(1, 2).flatten(2))

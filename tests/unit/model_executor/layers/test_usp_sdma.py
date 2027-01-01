@@ -16,6 +16,8 @@ from xfuser.core.distributed.sdma.ulysses import (
     split_heads,
 )
 from xfuser.model_executor.layers import usp_sdma
+from xfuser.model_executor.layers.attention_mask import make_attn_mask_with_meta
+from xfuser.model_executor.layers.usp import key_padding_attention_kwargs
 
 
 @pytest.mark.parametrize(
@@ -119,6 +121,12 @@ def _reason(**overrides):
         # Grouped-query K/V, and joint Q rows: other heads or rows than Q.
         {"key": torch.zeros(1, 2, 4, 16), "value": torch.zeros(1, 2, 4, 16)},
         {"query": torch.zeros(1, 8, 6, 16)},
+        # Prompts of different lengths, as their packed keys reach USP.
+        {
+            "attention_kwargs": key_padding_attention_kwargs(
+                {"valid_kv_len": 5}, make_attn_mask_with_meta(torch.arange(6) < torch.tensor([[3], [5]]))
+            )
+        },
     ],
 )
 def test_ulysses_calls_the_sdma_path_covers(rocm, overrides):
@@ -136,6 +144,7 @@ def test_ulysses_calls_the_sdma_path_covers(rocm, overrides):
         {"extra_inputs": [("gate", torch.zeros(1, 8, 5, 16))]},
         {"backend": AttentionBackendType.AITER_SPARGE},
         {"attention_kwargs": {"attn_mask": torch.ones(4, 4, dtype=torch.bool)}},
+        {"attention_kwargs": {"row_keys": (3, 5)}},
         # A trailing pad sits between the main and the rear joint rows.
         {"joint_strategy": "rear"},
         {"joint_strategy": "front", "is_causal": True},

@@ -5,6 +5,7 @@ constraints, the registry and the layout helpers -- without needing a GPU or
 any vendor library.
 """
 
+import sys
 from types import SimpleNamespace
 from unittest import mock
 
@@ -1052,6 +1053,32 @@ def test_a_masked_pack_reaches_the_varlen_and_mask_applying_backends_only():
     accepting = {backend.name for backend, spec in registry.REGISTRY.items() if spec.rejects(q, q, q, call) is None}
     expected = VARLEN_CAPABLE | MASK_APPLYING
     assert accepting == expected, f"unexpected: {sorted(accepting - expected)}, missing: {sorted(expected - accepting)}"
+
+
+# Backends that attend over several packed rows in one call. The other varlen rows are MHA v4 with
+# low-precision Q/K, which take no key length per row and raise on such a call. By hand, as above.
+PACKED_ROWS_CAPABLE = {"AITER", "AITER_FP8", "AITER_BF16", "AITER_BF16FP8", "FLASH", "FLASH_3", "FLASH_4"}
+
+
+@pytest.mark.parametrize(
+    "shortest, expected",
+    [
+        pytest.param(65, PACKED_ROWS_CAPABLE, id="65-keys"),
+        # The BF16 MHA v4 kernel gets a row of 64 keys or fewer wrong, however long the others are.
+        pytest.param(64, PACKED_ROWS_CAPABLE - {"AITER_BF16"}, id="64-keys"),
+    ],
+)
+def test_backends_that_attend_over_several_packed_rows_in_one_call(monkeypatch, shortest, expected):
+    from xfuser.core.attention.backends import aiter_mha_v4
+
+    # An AITER whose mha_v4 takes a key length per row.
+    kernel = SimpleNamespace(takes_row_lengths=lambda: True)
+    monkeypatch.setitem(sys.modules, f"{aiter_mha_v4.__name__}.kernel", kernel)
+    monkeypatch.setattr(aiter_mha_v4, "kernel", kernel, raising=False)
+    capable = {
+        backend.name for backend, spec in registry.REGISTRY.items() if spec.accepts.attends_packed_rows(shortest)
+    }
+    assert capable == expected, f"unexpected: {sorted(capable - expected)}, missing: {sorted(expected - capable)}"
 
 
 # --------------------------------------------------------------------------

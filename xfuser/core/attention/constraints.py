@@ -42,6 +42,14 @@ class CallConstraint:
         """Head dims this constraint admits, when it restricts them."""
         return None
 
+    def attends_packed_rows(self, shortest: int) -> bool:
+        """Whether one call attends over the packed keys of several rows, the shortest of ``shortest`` keys.
+
+        True unless refused, like every call a constraint does not restrict. A caller that knows its
+        rows' lengths on the host asks before it packs them, and otherwise calls once per row.
+        """
+        return True
+
 
 @dataclass(frozen=True)
 class AllConstraints(CallConstraint):
@@ -60,6 +68,9 @@ class AllConstraints(CallConstraint):
             if dims is not None:
                 return dims
         return None
+
+    def attends_packed_rows(self, shortest: int) -> bool:
+        return all(part.attends_packed_rows(shortest) for part in self.parts)
 
 
 @dataclass(frozen=True)
@@ -108,6 +119,9 @@ class MIN_KEY_LENGTH(CallConstraint):
             return None
         return f"needs at least {self.minimum} keys, got {_shown(length)}"
 
+    def attends_packed_rows(self, shortest: int) -> bool:
+        return shortest >= self.minimum
+
 
 @dataclass(frozen=True)
 class _NonCausal(CallConstraint):
@@ -136,6 +150,9 @@ class _NoVarlen(CallConstraint):
     def unmet(self, query, key, value, call) -> Optional[str]:
         return "does not support varlen packed keys" if call.varlen else None
 
+    def attends_packed_rows(self, shortest: int) -> bool:
+        return False
+
 
 @dataclass(frozen=True)
 class _MaskedVarlen(CallConstraint):
@@ -147,6 +164,9 @@ class _MaskedVarlen(CallConstraint):
         if call.varlen is None or call.attention_kwargs.get("attn_mask") is not None:
             return None
         return "does not support varlen packed keys without an attn_mask"
+
+    def attends_packed_rows(self, shortest: int) -> bool:
+        return False
 
 
 class _PackedKeys(CallConstraint):
@@ -187,6 +207,9 @@ class _TrailingPadKeys(CallConstraint):
     batch one ``valid_kv_len`` cannot describe -- would be attended across
     their boundaries.
     """
+
+    def attends_packed_rows(self, shortest: int) -> bool:
+        return False
 
     def unmet(self, query, key, value, call) -> Optional[str]:
         if call.varlen is None:

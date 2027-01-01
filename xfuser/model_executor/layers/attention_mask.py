@@ -1,5 +1,5 @@
 import dataclasses
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 import torch
 import torch.nn.functional as F
@@ -21,6 +21,13 @@ class AttentionMaskWithMeta:
     indices_k: torch.Tensor  # [total_valid_k]  int64 flat valid positions
     cu_seqlens_k: torch.Tensor  # [B+1]  int32 cumulative valid-key counts
     max_seqlen_k: int
+    # [B]  int32 valid-key counts, for a backend that reads leading keys in place (Spec.reads_strided_rows)
+    seqlens_k: Optional[torch.Tensor] = None
+
+
+def real_keys_lead(mask_2d: torch.Tensor) -> bool:
+    """Whether every row of a [B, S] mask has its real keys first and its padding last. Costs a host sync."""
+    return not (mask_2d[:, 1:] & ~mask_2d[:, :-1]).any()
 
 
 def make_attn_mask_with_meta(mask_2d: torch.Tensor) -> AttentionMaskWithMeta:
@@ -69,7 +76,8 @@ class MaskMetaCache:
         """``build(mask, *extra)``, called only when no entry matches.
 
         ``extra`` is whatever else the metadata depends on, such as a padded length,
-        and is compared as part of the key.
+        and is compared as part of the key. A model that knows its lengths on the host
+        rather than in a mask tensor passes None for ``mask`` and the lengths in ``extra``.
         """
         for i, entry in enumerate(self._entries):
             if entry.mask is mask and entry.extra == extra:

@@ -97,7 +97,12 @@ def _model(ranks, caption_runs):
             caption_runs.append(ranks.rank)
             return hidden_states * 1.5 + freqs_cis.sum(-1, keepdim=True)
         shift = adaln_input.mean(-1)[:, None, None]
-        return hidden_states * attn_mask[..., None] + freqs_cis.sum(-1, keepdim=True) + shift
+        if attn_mask is not None:
+            # The mask covers every rank's keys, in rank order; it is None for rows of one length.
+            rows = hidden_states.shape[1]
+            assert attn_mask.shape[1] == rows * ranks.world
+            hidden_states = hidden_states * attn_mask[:, rows * ranks.rank : rows * (ranks.rank + 1), None]
+        return hidden_states + freqs_cis.sum(-1, keepdim=True) + shift
 
     for layer in [*model.noise_refiner, *model.context_refiner, *model.layers]:
         layer.forward = forward
@@ -111,6 +116,8 @@ def build(monkeypatch):
         caption_runs = []
         ranks.models = [_model(ranks, caption_runs) for _ in range(world)]
         monkeypatch.setattr(z_image, "_stack_is_pipelinable", lambda layers: False)
+        # The [batch, keys] mask itself, not the form the selected attention backend takes.
+        monkeypatch.setattr(z_image, "key_padding_mask", lambda cache, key, build_mask, *extra: build_mask(key, *extra))
         monkeypatch.setattr(z_image, "get_sequence_parallel_rank", lambda: ranks.rank)
         monkeypatch.setattr(z_image, "get_sequence_parallel_world_size", lambda: world)
         monkeypatch.setattr(z_image, "get_classifier_free_guidance_world_size", lambda: 1)

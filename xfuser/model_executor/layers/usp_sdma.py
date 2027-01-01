@@ -82,7 +82,16 @@ logger = init_logger(__name__)
 # Keys of attention_kwargs that dense backends read and the ops do not carry to them
 # (they carry valid_kv_len and the varlen key packing): a call that sets one stays on
 # the default all-to-all. Every other key configures sparse backends, which never take this path.
-_UNFORWARDED_KWARGS = ("attn_mask", "pre_quantized", "q_descale", "k_descale", "v_descale", "seqlens_k", "return_lse")
+_UNFORWARDED_KWARGS = (
+    "attn_mask",
+    "pre_quantized",
+    "q_descale",
+    "k_descale",
+    "v_descale",
+    "seqlens_k",
+    "row_keys",
+    "return_lse",
+)
 
 
 _DEFAULT = UlyssesA2AConfig()

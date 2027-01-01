@@ -13,8 +13,15 @@ from diffusers.models.modeling_outputs import Transformer2DModelOutput
 from diffusers.utils import apply_lora_scale
 
 
+from xfuser.model_executor.layers.attention_mask import MaskMetaCache
 from xfuser.model_executor.layers.ulysses_layout import to_send_layout
-from xfuser.model_executor.layers.usp import USP, USP_bshd, plain_ulysses_exchange
+from xfuser.model_executor.layers.usp import (
+    USP,
+    USP_bshd,
+    key_padding_attention_kwargs,
+    key_padding_mask,
+    plain_ulysses_exchange,
+)
 from xfuser.model_executor.models.transformers.transformers_utils import (
     PerCallCache,
     chunk_and_pad_sequence,
@@ -22,6 +29,7 @@ from xfuser.model_executor.models.transformers.transformers_utils import (
     halo_chunk,
     halo_chunks,
     local_sp_pad_rows,
+    prefix_key_mask,
     share_fused_weights,
     zero_sp_pad_rows,
     zero_sp_pad_rows_hook,
@@ -157,7 +165,9 @@ class xFuserZSingleStreamAttnProcessor:
         value = attn.to_v(hidden_states)
         return tuple(x.unflatten(-1, (attn.heads, -1)) for x in (query, key, value))
 
-    def _attend_token_major(self, attn: Attention, query, key, value, freqs_cis, world: int) -> torch.Tensor:
+    def _attend_token_major(
+        self, attn: Attention, query, key, value, freqs_cis, world: int, attention_mask=None
+    ) -> torch.Tensor:
         """A bare all-to-all around the backend: Q/K/V travel in the layout the backend reads in place.
 
         Head-major tensors cost a copy of each of Q, K and V after the input exchange and one of the
@@ -167,9 +177,12 @@ class xFuserZSingleStreamAttnProcessor:
         dtype = query.dtype
         query, key = flydsl_fused_qk_norm_rope(query, key, attn.norm_q, attn.norm_k, freqs_cis, send_world=world)
         query, key = query.to(dtype), key.to(dtype)
-        return USP_bshd(query, key, to_send_layout(value, world), self.attention_kwargs, batch=batch, heads=heads)
+        attention_kwargs = key_padding_attention_kwargs(self.attention_kwargs, attention_mask)
+        return USP_bshd(query, key, to_send_layout(value, world), attention_kwargs, batch=batch, heads=heads)
 
-    def _attend_head_major(self, attn: Attention, query, key, value, freqs_cis, world: int) -> torch.Tensor:
+    def _attend_head_major(
+        self, attn: Attention, query, key, value, freqs_cis, world: int, attention_mask=None
+    ) -> torch.Tensor:
         """Everything else goes through USP: no Ulysses, FP8 comms, SDMA, ring, PipeFusion's KV cache."""
         query, key = flydsl_fused_qk_norm_rope(query, key, attn.norm_q, attn.norm_k, freqs_cis)
 
@@ -190,6 +203,7 @@ class xFuserZSingleStreamAttnProcessor:
                 key = self._pad_heads(key, pad_heads)
                 value = self._pad_heads(value, pad_heads)
 
+        # The wrapper passes a key-padding mask only when the batch items differ in length.
         hidden_states = USP(
             query,
             key,
@@ -197,7 +211,7 @@ class xFuserZSingleStreamAttnProcessor:
             dropout_p=0.0,
             is_causal=False,
             attn_layer=attn,
-            attention_kwargs=self.attention_kwargs,
+            attention_kwargs=key_padding_attention_kwargs(self.attention_kwargs, attention_mask),
         )
 
         if pad_heads:
@@ -222,9 +236,9 @@ class xFuserZSingleStreamAttnProcessor:
         # absent or the shape is out of envelope, so it is numerically interchangeable with that code.
         world = get_ulysses_parallel_world_size()
         if world > 1 and plain_ulysses_exchange(attn):
-            hidden_states = self._attend_token_major(attn, query, key, value, freqs_cis, world)
+            hidden_states = self._attend_token_major(attn, query, key, value, freqs_cis, world, attention_mask)
         else:
-            hidden_states = self._attend_head_major(attn, query, key, value, freqs_cis, world)
+            hidden_states = self._attend_head_major(attn, query, key, value, freqs_cis, world, attention_mask)
         hidden_states = hidden_states.to(dtype)
 
         output = attn.to_out[0](hidden_states)
@@ -442,6 +456,7 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
             # resolves ``self.forward`` per call, so the hook above still runs.
             layer.forward = _fused_block_forward.__get__(layer, type(layer))
         register_fp8_comms_eligible_modules(self, z_image_attn_modules(self))
+        self._key_padding_cache = MaskMetaCache()
         self._step_constants = PerCallCache()
 
     def release_step_constants(self) -> None:
@@ -463,6 +478,19 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
         # FSDP and Diffusers' hooks (group offloading) prefetch weights in the order the blocks run.
         blocks = [getattr(block, "_orig_mod", block) for block in self.context_refiner]
         return any(isinstance(block, _FSDP_MODULES) or hasattr(block, "_diffusers_hook") for block in blocks)
+
+    def _key_padding(self, item_seqlens: List[int], keys: int, device: torch.device):
+        """The stock model's key-padding mask for one stage, over its ``keys`` padded keys, or None.
+
+        A mask is needed only when the batch items differ in length. Ulysses
+        gathers every rank's chunk of the sequence in order, so the keys are the
+        single-device keys followed by the sequence-parallel padding. The lengths
+        are host integers, so they key the cache rather than a mask tensor, which
+        is rebuilt every step.
+        """
+        if all(seq_len == item_seqlens[0] for seq_len in item_seqlens):
+            return None
+        return key_padding_mask(self._key_padding_cache, None, prefix_key_mask, tuple(item_seqlens), keys, device)
 
     def _apply(self, fn, recurse=True):
         """Also move the RoPE tables when ``to``, ``cuda`` or ``to_empty`` moves the parameters.
@@ -551,7 +579,6 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
         every rank. ``x`` only completes the arguments of upstream's patchify."""
         sp_world_rank = get_sequence_parallel_rank()
         sp_world_size = get_sequence_parallel_world_size()
-        bsz = len(cap_feats)
         device = cap_feats[0].device
         _, cap_feats, _, _, cap_pos_ids, _, cap_inner_pad_mask = self.patchify_and_embed(
             x, cap_feats, patch_size, f_patch_size
@@ -559,7 +586,6 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
 
         cap_item_seqlens = [len(_) for _ in cap_feats]
         # assert all(_ % SEQ_MULTI_OF == 0 for _ in cap_item_seqlens)
-        cap_max_item_seqlen = max(cap_item_seqlens)
 
         cap_feats = torch.cat(cap_feats, dim=0)
         cap_feats = self.cap_embedder(cap_feats)
@@ -574,17 +600,13 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
         # Clarify the length matches to satisfy Dynamo due to "Symbolic Shape Inference" to avoid compilation errors
         cap_freqs_cis = cap_freqs_cis[:, : cap_feats.shape[1]]
 
-        cap_attn_mask = torch.zeros((bsz, cap_max_item_seqlen), dtype=torch.bool, device=device)
-        for i, seq_len in enumerate(cap_item_seqlens):
-            cap_attn_mask[i, :seq_len] = 1
-
         # SP support
         seq_len = cap_feats.shape[1]
         pad_amount = (sp_world_size - (seq_len % sp_world_size)) % sp_world_size
+        cap_attn_mask = self._key_padding(cap_item_seqlens, seq_len + pad_amount, device)
         self._self_attn_kwargs["valid_kv_len"] = seq_len if pad_amount else None
         cap_feats = chunk_and_pad_sequence(cap_feats, sp_world_rank, sp_world_size, pad_amount, dim=-2)
         self._sp_pad["local_rows"] = local_sp_pad_rows(seq_len, cap_feats.shape[1], sp_world_rank)
-        cap_attn_mask = chunk_and_pad_sequence(cap_attn_mask, sp_world_rank, sp_world_size, pad_amount, dim=-1)
         cap_freqs_cis_chunked = chunk_and_pad_sequence(cap_freqs_cis, sp_world_rank, sp_world_size, pad_amount, dim=-2)
 
         if torch.is_grad_enabled() and self.gradient_checkpointing:
@@ -642,7 +664,6 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
         # x embed & refine
         x_item_seqlens = [len(_) for _ in x]
         # assert all(_ % SEQ_MULTI_OF == 0 for _ in x_item_seqlens)
-        x_max_item_seqlen = max(x_item_seqlens)
 
         x = torch.cat(x, dim=0)
         x = self.all_x_embedder[f"{patch_size}-{f_patch_size}"](x)
@@ -658,17 +679,13 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
         # Clarify the length matches to satisfy Dynamo due to "Symbolic Shape Inference" to avoid compilation errors
         x_freqs_cis = x_freqs_cis[:, : x.shape[1]]
 
-        x_attn_mask = torch.zeros((bsz, x_max_item_seqlen), dtype=torch.bool, device=device)
-        for i, seq_len in enumerate(x_item_seqlens):
-            x_attn_mask[i, :seq_len] = 1
-
         # SP support
         seq_len = x.shape[1]
         pad_amount = (sp_world_size - (seq_len % sp_world_size)) % sp_world_size
+        x_attn_mask = self._key_padding(x_item_seqlens, seq_len + pad_amount, device)
         self._self_attn_kwargs["valid_kv_len"] = seq_len if pad_amount else None
         x = chunk_and_pad_sequence(x, sp_world_rank, sp_world_size, pad_amount, dim=-2)
         self._sp_pad["local_rows"] = local_sp_pad_rows(seq_len, x.shape[1], sp_world_rank)
-        x_attn_mask = chunk_and_pad_sequence(x_attn_mask, sp_world_rank, sp_world_size, pad_amount, dim=-1)
         x_freqs_cis_chunked = chunk_and_pad_sequence(x_freqs_cis, sp_world_rank, sp_world_size, pad_amount, dim=-2)
 
         if torch.is_grad_enabled() and self.gradient_checkpointing:
@@ -690,7 +707,7 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
         cap_item_seqlens = [len(_) for _ in cap_feats]
         halo = None
         if len(set(x_item_seqlens)) == 1:
-            halo = halo_chunks(max(cap_item_seqlens), x_max_item_seqlen, sp_world_size, sequence_first=True)
+            halo = halo_chunks(max(cap_item_seqlens), max(x_item_seqlens), sp_world_size, sequence_first=True)
         if halo is None:
             # Gather SP outputs and remove padding
             x = gather_and_unpad(x, pad_amount, dim=-2)
@@ -707,13 +724,11 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
         unified_item_seqlens = [a + b for a, b in zip(cap_item_seqlens, x_item_seqlens)]
         unified_max_item_seqlen = max(unified_item_seqlens)
         unified_freqs_cis = pad_sequence(unified_freqs_cis, batch_first=True, padding_value=0.0)
-        unified_attn_mask = torch.zeros((bsz, unified_max_item_seqlen), dtype=torch.bool, device=device)
-        for i, seq_len in enumerate(unified_item_seqlens):
-            unified_attn_mask[i, :seq_len] = 1
 
         # SP support
         seq_len = unified_max_item_seqlen
         pad_amount = (sp_world_size - (seq_len % sp_world_size)) % sp_world_size
+        unified_attn_mask = self._key_padding(unified_item_seqlens, seq_len + pad_amount, device)
         self._self_attn_kwargs["valid_kv_len"] = seq_len if pad_amount else None
         if halo is None:
             unified = pad_sequence(unified, batch_first=True, padding_value=0.0)
@@ -721,7 +736,6 @@ class xFuserZImageTransformer2DWrapper(ZImageTransformer2DModel):
         else:
             unified = halo_chunk(captions, x, halo, sp_world_rank, sequence_first=True)
         self._sp_pad["local_rows"] = local_sp_pad_rows(seq_len, unified.shape[1], sp_world_rank)
-        unified_attn_mask = chunk_and_pad_sequence(unified_attn_mask, sp_world_rank, sp_world_size, pad_amount, dim=-1)
         unified_freqs_cis = chunk_and_pad_sequence(unified_freqs_cis, sp_world_rank, sp_world_size, pad_amount, dim=-2)
 
         if torch.is_grad_enabled() and self.gradient_checkpointing:

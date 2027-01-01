@@ -148,6 +148,62 @@ def test_packed_kv_cache_cuda_graph_replay_matches_eager(fmt):
     graph_cache.clear()
 
 
+@pytest.mark.parametrize("fmt", ["bf16", "mxfp8", "mxfp6"])
+@pytest.mark.parametrize("smooth", [False, True])
+def test_packed_kv_cache_graph_stays_valid_across_resets(fmt, smooth):
+    _require_rocm_mha_v4()
+    torch.manual_seed(5)
+    device = torch.device("cuda")
+    hq, hk, dh, s = 16, 4, 128, 200
+    scale = dh**-0.5
+
+    def make_cache():
+        return PackedKVCache(1, hk, dh, 1024, fmt=fmt, kv_splits=1, k_smooth_first_view=smooth, device=device)
+
+    cache = make_cache()
+    if fmt != "bf16" and not cache.packed:
+        pytest.skip(f"Packed AITER path inactive for {fmt} on this GPU")
+
+    def rand(tokens, heads, shift=0.0):
+        return (torch.randn(1, tokens, heads, dh, device=device) + shift).to(torch.bfloat16)
+
+    k_pre, v_pre = rand(s, hk, 1.0), rand(s, hk)
+    cache.put(0, k_pre, v_pre)
+    cache.commit(s)
+    cache.snapshot_prefix()
+
+    q_buf, k_buf, v_buf = rand(64, hq), rand(s, hk), rand(s, hk)
+    cache.attend(0, q_buf, k_buf, v_buf, scale)
+    cache.rollback()
+    cache.place(s)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        out = cache.attend(0, q_buf, k_buf, v_buf, scale)
+    cache.rollback()
+
+    for round_idx in range(2):
+        # The reference never resets or replays: a new cache of the same format, run eagerly.
+        eager = make_cache()
+        eager.put(0, k_pre, v_pre)
+        eager.commit(s)
+        for step in range(3):
+            q, k, v = rand(64, hq), rand(s, hk, -0.5), rand(s, hk)
+            q_buf.copy_(q)
+            k_buf.copy_(k)
+            v_buf.copy_(v)
+            cache.place(s)
+            graph.replay()
+            ref = eager.attend(0, q, k, v, scale)
+            rel_l2 = (out.float() - ref.float()).norm() / ref.float().norm()
+            assert rel_l2.item() < 1e-3, f"{fmt} round {round_idx} step {step} rel_l2={rel_l2.item():.4f}"
+            cache.commit(s)
+            eager.commit(s)
+        cache.reset()
+
+    del graph
+    cache.clear()
+
+
 @pytest.mark.parametrize("fmt", ["bf16", "mxfp8"])
 def test_packed_kv_cache_evict_on_rocm(fmt):
     _require_rocm_mha_v4()

@@ -222,10 +222,15 @@ class PackedKVCache:
         self._pending_len = 0
         self._prefix_len = 0
         self.seqlens = torch.zeros(1, dtype=torch.int32, device=self.device)
-        self._k_means: list[Optional[torch.Tensor]] = [None] * num_layers
+        # Fixed address, zero until the first view is committed, so a captured graph follows the update.
+        self._k_means = [
+            torch.zeros(1, 1, kv_heads, head_dim, dtype=torch.float32, device=self.device)
+            for _ in range(num_layers if k_smooth_first_view else 0)
+        ]
+        self._k_mean_ready = [False] * num_layers
         # Fixed-address CUDA-graph index buffers keyed by append token length ``s``
         self._place_state: Optional[Tuple[int, int]] = None
-        self._place_index: dict[int, Tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+        self._place_index: dict[int, Tuple[torch.Tensor, ...]] = {}
         self._place_splits: int = 1
         self._last_written_k: list[Optional[torch.Tensor]] = [None] * num_layers
         self._last_written_v: list[Optional[torch.Tensor]] = [None] * num_layers
@@ -263,8 +268,9 @@ class PackedKVCache:
         self._v_tail = [
             torch.zeros(1, TILE, hk, dh, dtype=self.dtype, device=self.device) for _ in range(self.num_layers)
         ]
-        self._pending_tail_k: list[Optional[torch.Tensor]] = [None] * self.num_layers
-        self._pending_tail_v: list[Optional[torch.Tensor]] = [None] * self.num_layers
+        # The tail as it will be once the pending append is committed.
+        self._next_k_tail = [torch.zeros_like(t) for t in self._k_tail]
+        self._next_v_tail = [torch.zeros_like(t) for t in self._v_tail]
 
         if self.fmt == "mxfp8":
             self.k = [
@@ -302,10 +308,7 @@ class PackedKVCache:
     def _effective_k(self, layer_idx: int, k: torch.Tensor) -> torch.Tensor:
         if not self.k_smooth_first_view:
             return k
-        mu = self._k_means[layer_idx]
-        if mu is None:
-            return k
-        return (k.float() - mu).to(dtype=k.dtype)
+        return (k.float() - self._k_means[layer_idx]).to(dtype=k.dtype)
 
     def _resolve_splits(self, sq: int, sk: int, hq: int) -> int:
         if not self._has_native_kv_splits:
@@ -338,23 +341,11 @@ class PackedKVCache:
             return
         self.seqlens.fill_(end)
         self._place_splits = self._resolve_splits(sq or tokens, end, hq or self.kv_heads)
-        if self.packed and self.fmt == "mxfp8":
-            row_idx = torch.arange(self.length, end, dtype=torch.long)
-            if tokens not in self._place_index:
-                empty = torch.empty(0, dtype=torch.long, device=self.device)
-                self._place_index[tokens] = (empty, empty, row_idx.to(self.device))
-            else:
-                _, _, dst_rows = self._place_index[tokens]
-                dst_rows.copy_(row_idx)
-        elif not self.packed and self.device.type == "cuda":
-            row_idx = torch.arange(self.length, end, dtype=torch.long)
-            if tokens not in self._place_index:
-                empty = torch.empty(0, dtype=torch.long, device=self.device)
-                self._place_index[tokens] = (empty, empty, row_idx.to(self.device))
-            else:
-                _, _, dst_rows = self._place_index[tokens]
-                dst_rows.copy_(row_idx)
-        elif self.packed and self.fmt == "mxfp6":
+        index: Tuple[torch.Tensor, ...] = ()
+        if self.fmt != "mxfp6" or not self.packed:
+            if self.device.type == "cuda":
+                index = (torch.arange(self.length, end, dtype=torch.long),)
+        else:
             r = self.length % TILE
             t0 = self.length // TILE
             # Fixed tile count across ANY alignment r in [0, TILE - 1] for a given append length ``tokens``.
@@ -369,24 +360,15 @@ class PackedKVCache:
             heads = torch.arange(self.kv_heads) * cap_tiles
             tile_idx = (heads[:, None] + t0 + torch.arange(n_tiles)).flatten()
             row_idx = t0 * TILE + rows
+            first = (end // TILE - t0) * TILE
+            tail_take = take[first : first + TILE] if first < len(take) else take[:TILE]
+            index = (take, tile_idx, row_idx, tail_take)
+        if index:
             if tokens not in self._place_index:
-                self._place_index[tokens] = (
-                    take.to(self.device),
-                    tile_idx.to(self.device),
-                    row_idx.to(self.device),
-                )
+                self._place_index[tokens] = tuple(t.to(self.device, copy=True) for t in index)
             else:
-                dst_take, dst_tiles, dst_rows = self._place_index[tokens]
-                dst_take.copy_(take)
-                dst_tiles.copy_(tile_idx)
-                dst_rows.copy_(row_idx)
-            # Pre-allocate fixed-address per-layer pending tail buffers outside capture so
-            # a captured graph can copy into them safely even without an explicit warmup call.
-            pad_shape = (1, n_tiles * TILE, self.kv_heads, self.head_dim)
-            for i in range(self.num_layers):
-                if self._pending_tail_k[i] is None or self._pending_tail_k[i].shape != pad_shape:
-                    self._pending_tail_k[i] = torch.empty(pad_shape, dtype=self.dtype, device=self.device)
-                    self._pending_tail_v[i] = torch.empty(pad_shape, dtype=self.dtype, device=self.device)
+                for dst, src in zip(self._place_index[tokens], index):
+                    dst.copy_(src)
         self._place_state = (self.length, tokens)
 
     def _is_capturing(self) -> bool:
@@ -419,7 +401,7 @@ class PackedKVCache:
         self._pending_len = s
         self._last_written_k[layer_idx] = k
         self._last_written_v[layer_idx] = v
-        if self.k_smooth_first_view and self._k_means[layer_idx] is None and self.length == self._prefix_len:
+        if self.k_smooth_first_view and not self._k_mean_ready[layer_idx] and self.length == 0:
             self._raw_first_view_k[layer_idx] = k
             self._raw_first_view_v[layer_idx] = v
         if not self._is_capturing():
@@ -428,8 +410,8 @@ class PackedKVCache:
             raise RuntimeError("Call cache.place(tokens) before entering CUDA graph capture")
 
         if not self.packed:
-            if s in self._place_index and self.device.type == "cuda":
-                _, _, row_idx = self._place_index[s]
+            if self.device.type == "cuda":
+                (row_idx,) = self._place_index[s]
                 self.k[layer_idx].index_copy_(1, row_idx, k_in)
                 self.v[layer_idx].index_copy_(1, row_idx, v)
             else:
@@ -450,8 +432,6 @@ class PackedKVCache:
 
     def _put_packed(self, layer_idx: int, k: torch.Tensor, v: torch.Tensor) -> None:
         s = k.shape[1]
-        start = self.length
-        end = start + s
 
         if self.fmt == "mxfp8":
             if not self._v_scale_calibrated[layer_idx] and not self._is_capturing():
@@ -460,68 +440,23 @@ class PackedKVCache:
                 self._v_scale_calibrated[layer_idx] = True
             kq, ks = self._quant.quantize_mxfp8_k(k.contiguous())
             vq = _quant_v_fp8(v.contiguous(), self.v_scale[layer_idx])
-            if s in self._place_index:
-                _, _, row_idx = self._place_index[s]
-                # PyTorch CUDA lacks index_copy_ for float8_e4m3fn; view as uint8 (1 byte/elem).
-                self.k[layer_idx].view(torch.uint8).index_copy_(1, row_idx, kq.view(torch.uint8))
-                self.ks[layer_idx].index_copy_(1, row_idx, ks)
-                self.v[layer_idx].view(torch.uint8).index_copy_(1, row_idx, vq.view(torch.uint8))
-            else:
-                self.k[layer_idx][:, start:end].copy_(kq)
-                self.ks[layer_idx][:, start:end].copy_(ks)
-                self.v[layer_idx][:, start:end].copy_(vq)
+            (row_idx,) = self._place_index[s]
+            # PyTorch CUDA lacks index_copy_ for float8_e4m3fn; view as uint8 (1 byte/elem).
+            self.k[layer_idx].view(torch.uint8).index_copy_(1, row_idx, kq.view(torch.uint8))
+            self.ks[layer_idx].index_copy_(1, row_idx, ks)
+            self.v[layer_idx].view(torch.uint8).index_copy_(1, row_idx, vq.view(torch.uint8))
             return
 
-        if s in self._place_index:
-            take, tile_idx, row_idx = self._place_index[s]
-            k_cat = torch.cat((self._k_tail[layer_idx][0], k[0]), dim=0)
-            v_cat = torch.cat((self._v_tail[layer_idx][0], v[0]), dim=0)
-            k_pad = k_cat.index_select(0, take).unsqueeze(0)
-            v_pad = v_cat.index_select(0, take).unsqueeze(0)
-            pending_k = self._pending_tail_k[layer_idx]
-            pending_v = self._pending_tail_v[layer_idx]
-            if pending_k is None or pending_k.shape != k_pad.shape:
-                if self._is_capturing():
-                    raise RuntimeError(
-                        "Warm up PackedKVCache once with place(tokens) before entering CUDA graph capture"
-                    )
-                self._pending_tail_k[layer_idx] = k_pad.clone()
-                self._pending_tail_v[layer_idx] = v_pad.clone()
-            else:
-                pending_k.copy_(k_pad)
-                pending_v.copy_(v_pad)
-            k_pad = self._pending_tail_k[layer_idx]
-            v_pad = self._pending_tail_v[layer_idx]
-            assert k_pad is not None and v_pad is not None
-        else:
-            base = (start // TILE) * TILE
-            tail = start - base
-            if tail > 0:
-                k_full = torch.cat((self._k_tail[layer_idx][:, :tail], k), dim=1)
-                v_full = torch.cat((self._v_tail[layer_idx][:, :tail], v), dim=1)
-            else:
-                k_full, v_full = k, v
-            total = k_full.shape[1]
-            t0 = base // TILE
-            n_tiles = (total + TILE - 1) // TILE
-            pad = n_tiles * TILE - total
-            if pad > 0:
-                k_pad = torch.cat((k_full, k_full[:, -1:].expand(1, pad, self.kv_heads, self.head_dim)), dim=1)
-                v_pad = torch.cat((v_full, v_full[:, -1:].expand(1, pad, self.kv_heads, self.head_dim)), dim=1)
-            else:
-                k_pad, v_pad = k_full, v_full
-            self._pending_tail_k[layer_idx] = k_pad
-            self._pending_tail_v[layer_idx] = v_pad
-            cap_tiles = self.capacity // TILE
-            heads = torch.arange(self.kv_heads, device=self.device) * cap_tiles
-            tile_idx = (heads[:, None] + t0 + torch.arange(n_tiles, device=self.device)).flatten()
-            row_idx = base + torch.arange(n_tiles * TILE, device=self.device)
+        take, tile_idx, row_idx, tail_take = self._place_index[s]
+        k_cat = torch.cat((self._k_tail[layer_idx], k), dim=1)
+        v_cat = torch.cat((self._v_tail[layer_idx], v), dim=1)
+        # _k_tail/_v_tail only change in commit(), so repeated uncommitted writes see the true tail.
+        self._next_k_tail[layer_idx].copy_(k_cat.index_select(1, tail_take))
+        self._next_v_tail[layer_idx].copy_(v_cat.index_select(1, tail_take))
 
         total_tiles = self.kv_heads * (self.capacity // TILE)
-        kr, ks = self._quant.quantize_mxfp6_k(k_pad.contiguous())
-        vr, vs = self._quant.quantize_v_mxfp6_fp6_p(v_pad.contiguous())
-        # Keep the uncommitted append inside _pending_tail_k/_v only; leave _k_tail untouched
-        # until commit() so rollback() or repeated speculative denoising steps see the true tail.
+        kr, ks = self._quant.quantize_mxfp6_k(k_cat.index_select(1, take))
+        vr, vs = self._quant.quantize_v_mxfp6_fp6_p(v_cat.index_select(1, take))
         self._copy_tiles(self.k[layer_idx], kr, self._fp6_k_tile_bytes, tile_idx, total_tiles)
         self._copy_tiles(self.ks[layer_idx], ks, self.kv_heads * self.head_dim // BLOCK, row_idx, self.capacity)
         self._copy_tiles(
@@ -694,52 +629,41 @@ class PackedKVCache:
         except ValueError:
             return False
 
-    def commit(self, tokens: int, *, first_view_k: Optional[list[torch.Tensor]] = None) -> None:
+    def commit(self, tokens: int) -> None:
         """Permanently advance ``self.length`` by ``tokens`` after the clean cache-write pass."""
         if tokens < 0 or self.length + tokens > self.capacity:
             raise ValueError(f"Invalid commit of {tokens} tokens at length {self.length} / {self.capacity}")
 
-        if self.k_smooth_first_view and self.length == self._prefix_len and tokens > 0:
-            if not self.packed:
-                for i in range(self.num_layers):
-                    if self._k_means[i] is None:
-                        sl = self.k[i][:, self.length : self.length + tokens]
-                        mu = sl.float().mean(dim=1, keepdim=True)
-                        self._k_means[i] = mu
-                        self.k[i][:, self.length : self.length + tokens].copy_((sl.float() - mu).to(dtype=self.dtype))
-            else:
-                k_sources = first_view_k if first_view_k is not None else self._raw_first_view_k
-                for i in range(self.num_layers):
-                    k_raw = k_sources[i] if i < len(k_sources) else None
-                    if self._k_means[i] is None and k_raw is not None:
-                        mu = k_raw.float().mean(dim=1, keepdim=True)
-                        self._k_means[i] = mu
-                        v_raw = self._raw_first_view_v[i]
-                        if v_raw is not None:
-                            self.place(tokens)
-                            self._put_packed(i, (k_raw.float() - mu).to(dtype=k_raw.dtype), v_raw)
-            self._raw_first_view_k = [None] * self.num_layers
-            self._raw_first_view_v = [None] * self.num_layers
-
-        if self.packed and self.fmt == "mxfp6":
-            r = self.length % TILE
-            end_in_buf = r + tokens
-            new_tail = (self.length + tokens) % TILE
-            if new_tail > 0:
-                for i in range(self.num_layers):
-                    tk = self._pending_tail_k[i]
-                    tv = self._pending_tail_v[i]
-                    if tk is not None and tv is not None:
-                        self._k_tail[i][:, :new_tail].copy_(tk[:, end_in_buf - new_tail : end_in_buf])
-                        self._v_tail[i][:, :new_tail].copy_(tv[:, end_in_buf - new_tail : end_in_buf])
-                        if not self._is_capturing() and tokens not in self._place_index:
-                            self._pending_tail_k[i] = None
-                            self._pending_tail_v[i] = None
+        if tokens > 0:
+            if self.packed and self.fmt == "mxfp6" and self._place_state != (self.length, tokens):
+                raise ValueError(f"commit({tokens}) must match the last put() or place() on MXFP6 caches")
+            for i in range(self.num_layers):
+                self._commit_layer(i, tokens)
 
         self.length += tokens
         self._pending_len = 0
         self._place_state = None
         self.seqlens.fill_(self.length)
+
+    def _commit_layer(self, layer_idx: int, tokens: int) -> None:
+        if self.k_smooth_first_view and not self._k_mean_ready[layer_idx] and self.length == 0:
+            mean = self._k_means[layer_idx]
+            if not self.packed:
+                first = self.k[layer_idx][:, :tokens]
+                mean.copy_(first.float().mean(dim=1, keepdim=True))
+                first.copy_(self._effective_k(layer_idx, first))
+                self._k_mean_ready[layer_idx] = True
+            else:
+                k_raw, v_raw = self._raw_first_view_k[layer_idx], self._raw_first_view_v[layer_idx]
+                if k_raw is not None and v_raw is not None:
+                    mean.copy_(k_raw.float().mean(dim=1, keepdim=True))
+                    self._put_packed(layer_idx, self._effective_k(layer_idx, k_raw), v_raw)
+                    self._k_mean_ready[layer_idx] = True
+            self._raw_first_view_k[layer_idx] = None
+            self._raw_first_view_v[layer_idx] = None
+        if self.packed and self.fmt == "mxfp6":
+            self._k_tail[layer_idx].copy_(self._next_k_tail[layer_idx])
+            self._v_tail[layer_idx].copy_(self._next_v_tail[layer_idx])
 
     def put_and_record_tail(self, layer_idx: int, k: torch.Tensor, v: torch.Tensor) -> None:
         """Clean-pass write for ``layer_idx`` (tail updates are finalized in ``commit()``)."""
@@ -773,7 +697,13 @@ class PackedKVCache:
         self._pending_len = 0
         self._place_state = None
         self.seqlens.fill_(target)
-        self._k_means = [None] * self.num_layers
+        if target == 0:
+            # A longer prefix holds smoothed keys and needs its means.
+            self._k_mean_ready = [False] * self.num_layers
+            self._raw_first_view_k = [None] * self.num_layers
+            self._raw_first_view_v = [None] * self.num_layers
+            for mean in self._k_means:
+                mean.zero_()
         if not to_prefix:
             self._prefix_len = 0
             self._prefix_snapshot = None
@@ -783,18 +713,11 @@ class PackedKVCache:
                     vs.fill_(1.0)
             return
         if self.packed and self.fmt == "mxfp6" and self._prefix_snapshot is not None:
+            # Later appends rewrote the boundary tile with these same rows, so it needs no repacking.
             tail, k_tails, v_tails = self._prefix_snapshot
-            base = (target // TILE) * TILE
             for i in range(self.num_layers):
                 self._k_tail[i][:, :tail].copy_(k_tails[i])
                 self._v_tail[i][:, :tail].copy_(v_tails[i])
-                # Re-pack the partial boundary tile cleanly from the saved BF16 tail
-                saved = self.length
-                self.length = base
-                self._put_packed(i, k_tails[i], v_tails[i])
-                self.length = saved
-            self._place_state = None
-            self.seqlens.fill_(target)
 
     def evict(self, tokens: int, *, sink_tokens: int = 0) -> None:
         """Drop ``tokens`` oldest non-sink entries by shifting the remaining window left.
@@ -861,6 +784,8 @@ class PackedKVCache:
             or self.fmt != other.fmt
         ):
             raise ValueError("Incompatible caches for copy_from")
+        if self.k_smooth_first_view != other.k_smooth_first_view:
+            raise ValueError("copy_from needs the same k_smooth_first_view on both caches")
         if other.length > self.capacity:
             raise ValueError(f"Source length {other.length} exceeds destination capacity {self.capacity}")
         self.length = other.length
@@ -868,7 +793,9 @@ class PackedKVCache:
         self._pending_len = 0
         self._place_state = None
         self.seqlens.fill_(self.length)
-        self._k_means = [None if m is None else m.clone() for m in other._k_means]
+        self._k_mean_ready = list(other._k_mean_ready)
+        for dst_mean, src_mean in zip(self._k_means, other._k_means):
+            dst_mean.copy_(src_mean)
         if not self.packed:
             for i in range(self.num_layers):
                 self.k[i][:, : self.length].copy_(other.k[i][:, : self.length])
@@ -961,8 +888,8 @@ class PackedKVCache:
                 self._v_scale_calibrated.clear()
             self._k_tail.clear()
             self._v_tail.clear()
-            self._pending_tail_k.clear()
-            self._pending_tail_v.clear()
+            self._next_k_tail.clear()
+            self._next_v_tail.clear()
         self._k_means.clear()
         self._last_written_k.clear()
         self._last_written_v.clear()
@@ -970,9 +897,3 @@ class PackedKVCache:
         self._prefix_snapshot = None
         self._raw_first_view_k.clear()
         self._raw_first_view_v.clear()
-        self._place_index.clear()
-        self._place_state = None
-        self._prefix_snapshot = None
-        self.length = 0
-        self._prefix_len = 0
-        self._pending_len = 0

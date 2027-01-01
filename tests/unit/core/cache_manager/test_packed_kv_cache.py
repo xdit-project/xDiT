@@ -100,6 +100,27 @@ def test_first_view_k_smoothing_is_softmax_invariant():
     assert c_sm.k[0][:, :48].abs().mean() < 0.2 * c_raw.k[0][:, :48].abs().mean()
 
 
+def test_first_view_k_smoothing_survives_prefix_reset():
+    torch.manual_seed(8)
+    hq, hk, dh = 6, 2, 16
+    cache = PackedKVCache(
+        num_layers=1, kv_heads=hk, head_dim=dh, capacity=128, k_smooth_first_view=True, dtype=torch.float32
+    )
+    k_pre, v_pre = torch.randn(1, 16, hk, dh) + 3.0, torch.randn(1, 16, hk, dh)
+    cache.put(0, k_pre, v_pre)
+    cache.commit(16)
+    cache.snapshot_prefix()
+
+    q = torch.randn(1, 8, hq, dh)
+    for _ in range(2):
+        k, v = torch.randn(1, 16, hk, dh) - 1.0, torch.randn(1, 16, hk, dh)
+        out = cache.attend(0, q, k, v, 0.25)
+        ref = _pytorch_gqa_attention(q, torch.cat((k_pre, k), dim=1), torch.cat((v_pre, v), dim=1), 0.25)
+        assert torch.allclose(out, ref, atol=1e-5, rtol=1e-5)
+        cache.commit(16)
+        cache.reset()
+
+
 def test_copy_from_and_clear_isolate_mirrored_caches():
     torch.manual_seed(3)
     src = PackedKVCache(num_layers=2, kv_heads=2, head_dim=16, capacity=128, fmt="bf16", dtype=torch.float32)

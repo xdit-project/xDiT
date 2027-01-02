@@ -1,10 +1,13 @@
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 import torch
 from diffusers import FlowMatchEulerDiscreteScheduler
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 
+from xfuser.core.attention.spec import AttentionBackendType
+from xfuser.core.cache_manager import CacheFormat, packed_kv_supported
+from xfuser.core.distributed import get_runtime_state
 from xfuser.model_executor.pipelines.pipeline_causal_wan import xFuserCausalWanPipeline
 from xfuser.model_executor.models.runner_models.base_model import (
     ModelSettings,
@@ -45,7 +48,7 @@ class xFuserCausalWanModel(xFuserModel):
         routes=LoadRoute.NONE,
     )
     capabilities = ModelCapabilities(
-        ulysses_degree=False,  # SP incompatible with KV cache initially
+        ulysses_degree=True,
         ring_degree=False,
         fully_shard_degree=True,
         use_fp8_gemms=False,
@@ -114,6 +117,11 @@ class xFuserCausalWanModel(xFuserModel):
     _MAX_ATTENTION_SIZE = 32760
     _DMD_DENOISING_STEPS = [1000, 850, 700, 550, 350, 275, 200, 125]
     _FLOW_SHIFT = 3
+    _PACKED_KV_FORMATS = {
+        AttentionBackendType.AITER_BF16: "bf16",
+        AttentionBackendType.AITER_MXFP8: "mxfp8",
+        AttentionBackendType.AITER_MXFP6: "mxfp6",
+    }
 
     def _load_transformer(self, subfolder: str) -> "xFuserCausalWanTransformer3DWrapper":
         """Load transformer, falling back to manual loading if weight index is mismatched."""
@@ -171,6 +179,13 @@ class xFuserCausalWanModel(xFuserModel):
         )
         return pipe
 
+    def _packed_kv_format(self) -> Optional[CacheFormat]:
+        """Format of the self-attention cache the attention backend reads in place, or None for plain tensors."""
+        if self.config.cache_method:
+            return None  # A skipped block would leave its part of the cache unwritten.
+        fmt = self._PACKED_KV_FORMATS.get(get_runtime_state().attention_backend)
+        return fmt if fmt and packed_kv_supported(fmt, self._local_onload_device(), 128) else None
+
     def _run_pipe(self, input_args: dict) -> DiffusionOutput:
         output = self.pipe(
             image=input_args.get("image"),
@@ -190,6 +205,7 @@ class xFuserCausalWanModel(xFuserModel):
             max_attention_size=self._MAX_ATTENTION_SIZE,  # Max KV size for attention
             dmd_denoising_steps=self._DMD_DENOISING_STEPS,
             flow_shift=self._FLOW_SHIFT,
+            packed_kv_format=self._packed_kv_format(),
         )
         return DiffusionOutput(videos=output.frames, pipe_args=input_args)
 
